@@ -1,0 +1,61 @@
+export {
+  getFirebaseServices,
+  initializeFirebase,
+  verifyFirebaseInitialization,
+  type FirebaseInitializationStatus,
+  type FirebaseServices,
+} from './app';
+export {
+  getFirebaseConfigStatus,
+  getFirebaseOptions,
+  type FirebaseConfigStatus,
+  type FirebaseEnvKeyStatus,
+  type FirebaseEnvSource,
+} from './config';
+export {
+  requestPasswordReset,
+  signInWithRole,
+  signOutSession,
+  subscribeToAuthSession,
+  type AuthResult,
+} from './auth';
+export {
+  fetchPublishedMenuBySlug,
+  submitCustomerOrder,
+  type FirestoreResult,
+  type PublishedMenuPayload,
+  type SubmitCustomerOrderInput,
+} from './firestore';
+export {
+  mapFirebaseError,
+  type AurevoFirebaseErrorCode,
+  type AurevoServiceError,
+} from './errors';
+export {
+  assertValidFirestoreId,
+  FIRESTORE_COLLECTIONS,
+  normalizeRestaurantSlug,
+  tenantPaths,
+} from './paths';
+export type {
+  AuthSession,
+  CreateOrderPayload,
+  DiningTable,
+  FirestoreTimestamp,
+  FirestoreWriteTimestamp,
+  MenuCategory,
+  MenuItem,
+  Order,
+  OrderLineItem,
+  OrderStatus,
+  PlatformSettings,
+  RestaurantProfile,
+  RestaurantSlugIndex,
+  RestaurantStatus,
+  RestaurantSubscription,
+  SubscriptionPlanId,
+  SubscriptionStatus,
+  SupportTicket,
+  UserProfile,
+  UserRole,
+} from './types';

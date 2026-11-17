@@ -1,0 +1,138 @@
+@import "tailwindcss";
+
+@theme {
+  /* Official AUREVO Brand Palette */
+  --color-aurevo-navy: #071D35;
+  --color-aurevo-navy-hover: #0C2B4D;
+  --color-aurevo-navy-muted: #183452;
+  --color-aurevo-teal: #00A58C;
+  --color-aurevo-teal-accessible: #007E6B;
+  --color-aurevo-teal-hover: #006B5B;
+  --color-aurevo-teal-tint: #ECF8F5;
+  --color-aurevo-white: #FFFFFF;
+
+  /* Cool Neutral Surface & Text Hierarchy (strictly cool-tinted <5% saturation) */
+  --color-surface-canvas: #FFFFFF;
+  --color-surface-subtle: #F7F9FB;
+  --color-surface-muted: #EFF3F7;
+  --color-border-hairline: #E2E8F0;
+  --color-border-strong: #CBD5E1;
+  --color-ink-primary: #071D35;
+  --color-ink-secondary: #3D5268;
+  --color-ink-muted: #617488;
+
+  /* Semantic Data Colors */
+  --color-status-success: #15803D;
+  --color-status-warning: #B45309;
+  --color-status-error: #B91C1C;
+
+  /* Typography (2+1 Rule: Display + Body + Data Mono) */
+  --font-display: "Plus Jakarta Sans", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  --font-sans: "DM Sans", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
+
+  /* Settling Curve */
+  --ease-aurevo: cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+@layer base {
+  html {
+    font-family: var(--font-sans);
+    color: var(--color-ink-primary);
+    background-color: var(--color-surface-canvas);
+    scroll-behavior: smooth;
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+  }
+
+  h1,
+  h2,
+  h3,
+  h4,
+  h5,
+  h6 {
+    font-family: var(--font-display);
+    color: var(--color-aurevo-navy);
+    letter-spacing: -0.02em;
+  }
+
+  :focus-visible {
+    outline: 2px solid var(--color-aurevo-teal);
+    outline-offset: 2px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  html {
+    scroll-behavior: auto;
+  }
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+}
+
+/*
+ * Official AUREVO Logo Authoritative Asset Framing
+ * Source artwork geometry: 1672x941 RGBA transparent PNG.
+ * Preserves exact original proportions without stretching or redrawing.
+ * When dedicated transparent SVG/PNG variants are supplied in src/config/brand.ts,
+ * the AurevoLogo component renders those files directly instead of framed slices.
+ */
+.aurevo-logo-frame {
+  position: relative;
+  display: inline-block;
+  overflow: hidden;
+  flex-shrink: 0;
+}
+
+.aurevo-logo-frame > img {
+  position: absolute;
+  max-width: none;
+  pointer-events: none;
+  user-select: none;
+}
+
+/* Complete stacked lockup: emblem + wordmark + tagline (1436x693 crop) */
+.aurevo-logo-frame-full {
+  aspect-ratio: 1436 / 693;
+}
+.aurevo-logo-frame-full > img {
+  width: 116.4345%;
+  height: 135.7864%;
+  left: -8.2173%;
+  top: -14.1414%;
+}
+
+/* Geometric A symbol only (625x394 crop) */
+.aurevo-logo-frame-mark {
+  aspect-ratio: 625 / 394;
+}
+.aurevo-logo-frame-mark > img {
+  width: 267.52%;
+  height: 238.8325%;
+  left: -80.8%;
+  top: -24.8731%;
+}
+
+/* Official AUREVO™ wordmark only (1361x189 crop) */
+.aurevo-logo-frame-wordmark {
+  aspect-ratio: 1361 / 189;
+}
+.aurevo-logo-frame-wordmark > img {
+  width: 122.8508%;
+  height: 497.8836%;
+  left: -11.903%;
+  top: -274.0741%;
+}
+
+/* Subtle architectural grid background for hero proof surface */
+.aurevo-grid-canvas {
+  background-image:
+    linear-gradient(to right, rgba(7, 29, 53, 0.04) 1px, transparent 1px),
+    linear-gradient(to bottom, rgba(7, 29, 53, 0.04) 1px, transparent 1px);
+  background-size: 32px 32px;
+}

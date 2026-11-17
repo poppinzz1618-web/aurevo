@@ -1,0 +1,236 @@
+{
+  "entities": {
+    "RestaurantSlugIndex": {
+      "title": "RestaurantSlugIndex",
+      "description": "Public URL slug directory mapping normalized restaurant slugs to tenant restaurant IDs.",
+      "type": "object",
+      "properties": {
+        "slug": { "type": "string", "minLength": 2, "maxLength": 80, "pattern": "^[a-z0-9]+(?:-[a-z0-9]+)*$" },
+        "restaurantId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "active": { "type": "boolean" }
+      },
+      "required": ["slug", "restaurantId", "active"]
+    },
+    "RestaurantProfile": {
+      "title": "RestaurantProfile",
+      "description": "Multi-tenant root profile for an independent restaurant.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "slug": { "type": "string", "minLength": 2, "maxLength": 80, "pattern": "^[a-z0-9]+(?:-[a-z0-9]+)*$" },
+        "name": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "description": { "type": "string", "minLength": 0, "maxLength": 1000 },
+        "ownerUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "status": { "type": "string", "enum": ["pending_approval", "active", "suspended"] },
+        "menuPublished": { "type": "boolean" },
+        "currency": { "type": "string", "pattern": "^[A-Z]{3}$" },
+        "timezone": { "type": "string", "minLength": 1, "maxLength": 64 },
+        "logoUrl": { "type": "string", "maxLength": 1024 },
+        "coverImageUrl": { "type": "string", "maxLength": 1024 },
+        "address": { "type": "string", "minLength": 0, "maxLength": 300 },
+        "phone": { "type": "string", "minLength": 0, "maxLength": 32 },
+        "openingHours": { "type": "string", "minLength": 0, "maxLength": 200 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "id", "slug", "name", "description", "ownerUid", "status",
+        "menuPublished", "currency", "timezone", "logoUrl", "coverImageUrl",
+        "address", "phone", "openingHours", "createdAt", "updatedAt"
+      ]
+    },
+    "MenuCategory": {
+      "title": "MenuCategory",
+      "description": "Ordered food or beverage category scoped to a single restaurant tenant.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "restaurantId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "name": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "description": { "type": "string", "minLength": 0, "maxLength": 400 },
+        "sortOrder": { "type": "integer" },
+        "isVisible": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "restaurantId", "name", "description", "sortOrder", "isVisible", "createdAt", "updatedAt"]
+    },
+    "MenuItem": {
+      "title": "MenuItem",
+      "description": "Menu item belonging to a single restaurant and category.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "restaurantId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "categoryId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "name": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "description": { "type": "string", "minLength": 0, "maxLength": 800 },
+        "priceMinor": { "type": "integer" },
+        "currency": { "type": "string", "pattern": "^[A-Z]{3}$" },
+        "imageUrl": { "type": "string", "maxLength": 1024 },
+        "isAvailable": { "type": "boolean" },
+        "isPublished": { "type": "boolean" },
+        "categoryVisible": { "type": "boolean" },
+        "dietaryTags": { "type": "array" },
+        "sortOrder": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "id", "restaurantId", "categoryId", "name", "description",
+        "priceMinor", "currency", "imageUrl", "isAvailable", "isPublished",
+        "categoryVisible", "dietaryTags", "sortOrder", "createdAt", "updatedAt"
+      ]
+    },
+    "DiningTable": {
+      "title": "DiningTable",
+      "description": "Dining room table and QR code binding.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "restaurantId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "tableNumber": { "type": "string", "minLength": 1, "maxLength": 24, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "label": { "type": "string", "minLength": 1, "maxLength": 60 },
+        "seatCapacity": { "type": "integer" },
+        "active": { "type": "boolean" },
+        "qrPath": { "type": "string", "minLength": 1, "maxLength": 200 }
+      },
+      "required": ["id", "restaurantId", "tableNumber", "label", "seatCapacity", "active", "qrPath"]
+    },
+    "Order": {
+      "title": "Order",
+      "description": "Table-scoped customer order for a single restaurant.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "restaurantId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "tableNumber": { "type": "string", "minLength": 1, "maxLength": 24, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "status": { "type": "string", "enum": ["pending", "confirmed", "preparing", "ready", "served", "cancelled"] },
+        "items": { "type": "array" },
+        "subtotalMinor": { "type": "integer" },
+        "taxMinor": { "type": "integer" },
+        "totalMinor": { "type": "integer" },
+        "currency": { "type": "string", "pattern": "^[A-Z]{3}$" },
+        "pricingVerified": { "type": "boolean" },
+        "customerNotes": { "type": "string", "minLength": 0, "maxLength": 400 },
+        "customerUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "id", "restaurantId", "tableNumber", "status", "items",
+        "subtotalMinor", "taxMinor", "totalMinor", "currency",
+        "pricingVerified", "createdAt", "updatedAt"
+      ]
+    },
+    "RestaurantSubscription": {
+      "title": "RestaurantSubscription",
+      "description": "SaaS subscription state for a restaurant tenant.",
+      "type": "object",
+      "properties": {
+        "restaurantId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "planId": { "type": "string", "enum": ["starter", "growth", "enterprise"] },
+        "status": { "type": "string", "enum": ["trialing", "active", "past_due", "cancelled"] },
+        "monthlyPriceMinor": { "type": "integer" },
+        "currency": { "type": "string", "pattern": "^[A-Z]{3}$" },
+        "currentPeriodStart": { "type": "string", "format": "date-time" },
+        "currentPeriodEnd": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "restaurantId", "planId", "status", "monthlyPriceMinor",
+        "currency", "currentPeriodStart", "currentPeriodEnd", "updatedAt"
+      ]
+    },
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Private operator profile document.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "email": { "type": "string", "minLength": 3, "maxLength": 254 },
+        "displayName": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "role": { "type": "string", "enum": ["restaurant_owner", "super_admin"] },
+        "restaurantId": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "email", "displayName", "role", "restaurantId", "createdAt", "updatedAt"]
+    },
+    "SupportTicket": {
+      "title": "SupportTicket",
+      "description": "Tenant-scoped customer support ticket.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "restaurantId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "submittedByUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "subject": { "type": "string", "minLength": 3, "maxLength": 200 },
+        "status": { "type": "string", "enum": ["open", "in_progress", "resolved"] },
+        "priority": { "type": "string", "enum": ["normal", "high", "urgent"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "restaurantId", "submittedByUid", "subject", "status", "priority", "createdAt", "updatedAt"]
+    },
+    "PlatformSettings": {
+      "title": "PlatformSettings",
+      "description": "Global AUREVO SaaS configuration governed exclusively by Super Admins.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "allowSelfServiceOnboarding": { "type": "boolean" },
+        "requireManualRestaurantApproval": { "type": "boolean" },
+        "defaultCurrency": { "type": "string", "pattern": "^[A-Z]{3}$" },
+        "supportEmail": { "type": "string", "minLength": 3, "maxLength": 254 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "id", "allowSelfServiceOnboarding", "requireManualRestaurantApproval",
+        "defaultCurrency", "supportEmail", "updatedAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/restaurantSlugs/{slug}": {
+      "schema": { "$ref": "#/entities/RestaurantSlugIndex" },
+      "description": "Public slug directory for resolving /menu/:slug to restaurantId."
+    },
+    "/restaurants/{restaurantId}": {
+      "schema": { "$ref": "#/entities/RestaurantProfile" },
+      "description": "Tenant root document storing restaurant identity, status, and branding."
+    },
+    "/restaurants/{restaurantId}/categories/{categoryId}": {
+      "schema": { "$ref": "#/entities/MenuCategory" },
+      "description": "Menu categories owned by the restaurant."
+    },
+    "/restaurants/{restaurantId}/menuItems/{itemId}": {
+      "schema": { "$ref": "#/entities/MenuItem" },
+      "description": "Menu items owned by the restaurant."
+    },
+    "/restaurants/{restaurantId}/tables/{tableId}": {
+      "schema": { "$ref": "#/entities/DiningTable" },
+      "description": "Dining room tables and QR bindings."
+    },
+    "/restaurants/{restaurantId}/orders/{orderId}": {
+      "schema": { "$ref": "#/entities/Order" },
+      "description": "Customer orders strictly isolated per restaurant."
+    },
+    "/restaurants/{restaurantId}/subscription/{docId}": {
+      "schema": { "$ref": "#/entities/RestaurantSubscription" },
+      "description": "Subscription and billing state for the restaurant (document ID 'current')."
+    },
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Private user PII and role metadata."
+    },
+    "/supportTickets/{ticketId}": {
+      "schema": { "$ref": "#/entities/SupportTicket" },
+      "description": "Restaurant support tickets visible to the owning tenant and Super Admins."
+    },
+    "/platformSettings/{docId}": {
+      "schema": { "$ref": "#/entities/PlatformSettings" },
+      "description": "Super Admin exclusive platform configuration."
+    }
+  }
+}

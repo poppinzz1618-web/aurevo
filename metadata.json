@@ -1,0 +1,6 @@
+{
+  "name": "AUREVO",
+  "description": "AUREVO — Restaurant Technology Simplified. Multi-tenant international SaaS platform for digital QR menus, restaurant operations, and platform governance.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

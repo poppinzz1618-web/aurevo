@@ -9,10 +9,12 @@ export interface FirebaseEnvKeyStatus {
 
 export interface FirebaseConfigStatus {
   isConfigured: boolean;
+  functionsRegion: string;
   useEmulators: boolean;
   emulatorHost: string | null;
   authEmulatorPort: number | null;
   firestoreEmulatorPort: number | null;
+  functionsEmulatorPort: number | null;
   storageEmulatorPort: number | null;
   envChecks: FirebaseEnvKeyStatus[];
   missingRequiredKeys: string[];
@@ -116,9 +118,12 @@ export function getFirebaseConfigStatus(
 
   const useEmulators =
     readEnvValue('VITE_FIREBASE_USE_EMULATORS', envSource).toLowerCase() === 'true';
+  const functionsRegion =
+    readEnvValue('VITE_FIREBASE_FUNCTIONS_REGION', envSource) || 'asia-south1';
 
   return {
     isConfigured: missingRequiredKeys.length === 0,
+    functionsRegion,
     useEmulators,
     emulatorHost: useEmulators
       ? readEnvValue('VITE_FIREBASE_EMULATOR_HOST', envSource) || '127.0.0.1'
@@ -128,6 +133,9 @@ export function getFirebaseConfigStatus(
       : null,
     firestoreEmulatorPort: useEmulators
       ? parseEmulatorPort('VITE_FIREBASE_FIRESTORE_EMULATOR_PORT', 8080, envSource)
+      : null,
+    functionsEmulatorPort: useEmulators
+      ? parseEmulatorPort('VITE_FIREBASE_FUNCTIONS_EMULATOR_PORT', 5001, envSource)
       : null,
     storageEmulatorPort: useEmulators
       ? parseEmulatorPort('VITE_FIREBASE_STORAGE_EMULATOR_PORT', 9199, envSource)

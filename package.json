@@ -10,7 +10,9 @@
     "clean": "rm -rf dist server.js",
     "lint": "tsc --noEmit",
     "lint:rules": "eslint firestore.rules",
-    "test:rules": "firebase --project demo-aurevo-rules-test emulators:exec --only firestore \"vitest run --config vitest.rules.config.ts tests/firestore.rules.test.ts\""
+    "test:rules": "firebase --project demo-aurevo-rules-test emulators:exec --only firestore \"vitest run --config vitest.rules.config.ts tests/firestore.rules.test.ts\"",
+    "test:functions": "vitest run --config vitest.unit.config.ts",
+    "test:functions:emulator": "firebase --project demo-aurevo-rules-test emulators:exec --only auth,firestore,functions \"vitest run --config vitest.rules.config.ts tests/createVerifiedOrder.emulator.test.ts\""
   },
   "dependencies": {
     "@google/genai": "^2.4.0",

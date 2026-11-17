@@ -6,6 +6,11 @@ import {
   type Firestore,
 } from 'firebase/firestore';
 import {
+  connectFunctionsEmulator,
+  getFunctions,
+  type Functions,
+} from 'firebase/functions';
+import {
   connectStorageEmulator,
   getStorage,
   type FirebaseStorage,
@@ -20,6 +25,7 @@ export interface FirebaseServices {
   app: FirebaseApp;
   auth: Auth;
   db: Firestore;
+  functions: Functions;
   storage: FirebaseStorage | null;
 }
 
@@ -60,9 +66,10 @@ export function getFirebaseServices(
     const app = existingApps.length > 0 ? existingApps[0] : initializeApp(options);
     const auth = getAuth(app);
     const db = getFirestore(app);
+    const status = getFirebaseConfigStatus(envSource);
+    const functions = getFunctions(app, status.functionsRegion);
     const storage = options.storageBucket ? getStorage(app) : null;
 
-    const status = getFirebaseConfigStatus(envSource);
     if (status.useEmulators && !emulatorsConnected) {
       if (status.emulatorHost && status.authEmulatorPort) {
         connectAuthEmulator(
@@ -74,6 +81,13 @@ export function getFirebaseServices(
       if (status.emulatorHost && status.firestoreEmulatorPort) {
         connectFirestoreEmulator(db, status.emulatorHost, status.firestoreEmulatorPort);
       }
+      if (status.emulatorHost && status.functionsEmulatorPort) {
+        connectFunctionsEmulator(
+          functions,
+          status.emulatorHost,
+          status.functionsEmulatorPort
+        );
+      }
       if (storage && status.emulatorHost && status.storageEmulatorPort) {
         connectStorageEmulator(storage, status.emulatorHost, status.storageEmulatorPort);
       }
@@ -81,7 +95,7 @@ export function getFirebaseServices(
     }
 
     lastInitError = null;
-    const services: FirebaseServices = { app, auth, db, storage };
+    const services: FirebaseServices = { app, auth, db, functions, storage };
     if (!envSource) {
       cachedServices = services;
     }

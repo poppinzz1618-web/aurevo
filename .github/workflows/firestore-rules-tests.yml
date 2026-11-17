@@ -29,7 +29,9 @@ jobs:
           java-version: '21'
 
       - name: Install dependencies
-        run: npm ci
+        run: |
+          npm ci
+          npm --prefix functions ci
 
       - name: Install Firebase CLI
         run: npm install --global firebase-tools@15
@@ -40,10 +42,18 @@ jobs:
           path: ~/.cache/firebase/emulators
           key: ${{ runner.os }}-firebase-emulators-v1
 
-      - name: Lint TypeScript and Firestore Security Rules
+      - name: Lint TypeScript, Cloud Functions, and Firestore Security Rules
         run: |
           npm run lint
+          npm --prefix functions run lint
+          npm --prefix functions run build
           npm run lint:rules
+
+      - name: Run server-side order verification unit tests
+        run: npm run test:functions
 
       - name: Run Firestore Rules Emulator tests
         run: npm run test:rules
+
+      - name: Run Cloud Functions + Firestore Emulator integration tests
+        run: npm run test:functions:emulator

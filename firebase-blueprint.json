@@ -114,14 +114,28 @@
         "pricingVerified": { "type": "boolean" },
         "customerNotes": { "type": "string", "minLength": 0, "maxLength": 400 },
         "customerUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "idempotencyKey": { "type": "string", "minLength": 8, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
         "createdAt": { "type": "string", "format": "date-time" },
         "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": [
         "id", "restaurantId", "tableNumber", "status", "items",
         "subtotalMinor", "taxMinor", "totalMinor", "currency",
-        "pricingVerified", "createdAt", "updatedAt"
+        "pricingVerified", "customerUid", "createdAt", "updatedAt"
       ]
+    },
+    "OrderIdempotencyLock": {
+      "title": "OrderIdempotencyLock",
+      "description": "Server-only atomic idempotency record preventing duplicate order creation for retried createVerifiedOrder calls.",
+      "type": "object",
+      "properties": {
+        "orderId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "restaurantId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "customerUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "requestHash": { "type": "string", "minLength": 64, "maxLength": 64 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["orderId", "restaurantId", "customerUid", "requestHash", "createdAt"]
     },
     "RestaurantSubscription": {
       "title": "RestaurantSubscription",
@@ -214,7 +228,11 @@
     },
     "/restaurants/{restaurantId}/orders/{orderId}": {
       "schema": { "$ref": "#/entities/Order" },
-      "description": "Customer orders strictly isolated per restaurant."
+      "description": "Server-verified customer orders strictly isolated per restaurant."
+    },
+    "/restaurants/{restaurantId}/orderIdempotency/{idempotencyKeyHash}": {
+      "schema": { "$ref": "#/entities/OrderIdempotencyLock" },
+      "description": "Server-exclusive idempotency lock records for createVerifiedOrder."
     },
     "/restaurants/{restaurantId}/subscription/{docId}": {
       "schema": { "$ref": "#/entities/RestaurantSubscription" },

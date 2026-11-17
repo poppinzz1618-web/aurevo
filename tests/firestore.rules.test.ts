@@ -167,10 +167,11 @@ async function seedBaselineData() {
         },
       ],
       subtotalMinor: 2400,
-      taxMinor: 240,
-      totalMinor: 2640,
+      taxMinor: 0,
+      totalMinor: 2400,
       currency: 'USD',
-      pricingVerified: false,
+      pricingVerified: true,
+      customerUid: 'customer_a1',
       createdAt: now,
       updatedAt: now,
     });
@@ -209,10 +210,11 @@ async function seedBaselineData() {
         },
       ],
       subtotalMinor: 1200,
-      taxMinor: 120,
-      totalMinor: 1320,
+      taxMinor: 0,
+      totalMinor: 1200,
       currency: 'USD',
-      pricingVerified: false,
+      pricingVerified: true,
+      customerUid: 'customer_b1',
       createdAt: now,
       updatedAt: now,
     });
@@ -388,87 +390,107 @@ describe('AUREVO Firestore Security Rules', () => {
     );
   });
 
-  it('rejects order price/total tampering, invalid line items after index 0, order deletion, and illegal status transitions', async () => {
+  it('denies direct client order creation, locks verified prices/totals, enforces customer isolation, and restricts status transitions', async () => {
     const anonDb = testEnv.unauthenticatedContext().firestore();
+    const customerADb = testEnv.authenticatedContext('customer_a1').firestore();
+    const otherCustomerDb = testEnv.authenticatedContext('customer_other').firestore();
     const ownerADb = ownerContext('owner_a', 'rest_a').firestore();
+    const adminDb = superAdminContext().firestore();
 
-    // Valid order creation succeeds
-    await assertSucceeds(
-      setDoc(doc(anonDb, 'restaurants/rest_a/orders/order_valid'), {
-        id: 'order_valid',
-        restaurantId: 'rest_a',
-        tableNumber: '08',
-        status: 'pending',
-        items: [
-          {
-            menuItemId: 'item_public',
-            name: 'Seared Scallops',
-            unitPriceMinor: 2400,
-            quantity: 1,
-          },
-        ],
-        subtotalMinor: 2400,
-        taxMinor: 240,
-        totalMinor: 2640,
-        currency: 'USD',
-        pricingVerified: false,
-        createdAt: serverTimestamp(),
-        updatedAt: serverTimestamp(),
+    const directOrderPayload = {
+      id: 'order_direct',
+      restaurantId: 'rest_a',
+      tableNumber: '08',
+      status: 'pending',
+      items: [
+        {
+          menuItemId: 'item_public',
+          name: 'Seared Scallops',
+          unitPriceMinor: 2400,
+          quantity: 1,
+        },
+      ],
+      subtotalMinor: 2400,
+      taxMinor: 0,
+      totalMinor: 2400,
+      currency: 'USD',
+      pricingVerified: true,
+      customerUid: 'customer_a1',
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    };
+
+    // Direct client order creation is denied for unauthenticated, authenticated customers, and owners
+    await assertFails(
+      setDoc(doc(anonDb, 'restaurants/rest_a/orders/order_direct'), directOrderPayload)
+    );
+    await assertFails(
+      setDoc(doc(customerADb, 'restaurants/rest_a/orders/order_direct'), directOrderPayload)
+    );
+    await assertFails(
+      setDoc(doc(ownerADb, 'restaurants/rest_a/orders/order_direct'), directOrderPayload)
+    );
+
+    // Server-only orderIdempotency collection is completely inaccessible from clients
+    await assertFails(
+      getDoc(doc(customerADb, 'restaurants/rest_a/orderIdempotency/some_lock'))
+    );
+    await assertFails(
+      setDoc(doc(ownerADb, 'restaurants/rest_a/orderIdempotency/some_lock'), {
+        orderId: 'order_a1',
       })
     );
 
-    // Mismatched totalMinor rejected
+    // Customer can read their own order, but another customer cannot
+    await assertSucceeds(getDoc(doc(customerADb, 'restaurants/rest_a/orders/order_a1')));
+    await assertFails(getDoc(doc(otherCustomerDb, 'restaurants/rest_a/orders/order_a1')));
+
+    // Customers cannot modify their own order (prices, totals, items, or status)
     await assertFails(
-      setDoc(doc(anonDb, 'restaurants/rest_a/orders/order_tampered_total'), {
-        id: 'order_tampered_total',
-        restaurantId: 'rest_a',
-        tableNumber: '08',
-        status: 'pending',
-        items: [
-          {
-            menuItemId: 'item_public',
-            name: 'Seared Scallops',
-            unitPriceMinor: 2400,
-            quantity: 1,
-          },
-        ],
-        subtotalMinor: 2400,
-        taxMinor: 240,
+      updateDoc(doc(customerADb, 'restaurants/rest_a/orders/order_a1'), {
         totalMinor: 100,
-        currency: 'USD',
-        pricingVerified: false,
-        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      })
+    );
+    await assertFails(
+      updateDoc(doc(customerADb, 'restaurants/rest_a/orders/order_a1'), {
+        status: 'cancelled',
         updatedAt: serverTimestamp(),
       })
     );
 
-    // Invalid second line item (index 1) rejected — proves full array validation beyond items[0]
+    // Restaurant owners cannot change verified prices, line items, totals, or pricingVerified
     await assertFails(
-      setDoc(doc(anonDb, 'restaurants/rest_a/orders/order_bad_second_item'), {
-        id: 'order_bad_second_item',
-        restaurantId: 'rest_a',
-        tableNumber: '08',
-        status: 'pending',
+      updateDoc(doc(ownerADb, 'restaurants/rest_a/orders/order_a1'), {
+        subtotalMinor: 100,
+        totalMinor: 100,
+        updatedAt: serverTimestamp(),
+      })
+    );
+    await assertFails(
+      updateDoc(doc(ownerADb, 'restaurants/rest_a/orders/order_a1'), {
         items: [
           {
             menuItemId: 'item_public',
             name: 'Seared Scallops',
-            unitPriceMinor: 2400,
-            quantity: 1,
-          },
-          {
-            menuItemId: 'item_public',
-            name: 'Negative Item',
-            unitPriceMinor: -500,
+            unitPriceMinor: 1,
             quantity: 1,
           },
         ],
-        subtotalMinor: 1900,
-        taxMinor: 0,
-        totalMinor: 1900,
-        currency: 'USD',
+        updatedAt: serverTimestamp(),
+      })
+    );
+    await assertFails(
+      updateDoc(doc(ownerADb, 'restaurants/rest_a/orders/order_a1'), {
         pricingVerified: false,
-        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      })
+    );
+
+    // Super Admin also cannot alter verified monetary totals
+    await assertFails(
+      updateDoc(doc(adminDb, 'restaurants/rest_a/orders/order_a1'), {
+        totalMinor: 1,
         updatedAt: serverTimestamp(),
       })
     );

@@ -6,18 +6,18 @@ import {
   limit,
   orderBy,
   query,
-  serverTimestamp,
-  setDoc,
   where,
 } from 'firebase/firestore';
+import { httpsCallable } from 'firebase/functions';
 import { getFirebaseServices } from './app';
 import { mapFirebaseError, type AurevoServiceError } from './errors';
 import { normalizeRestaurantSlug, tenantPaths } from './paths';
 import type {
-  CreateOrderPayload,
+  CreateVerifiedOrderRequest,
+  CreateVerifiedOrderResponse,
   MenuCategory,
   MenuItem,
-  OrderLineItem,
+  OrderRequestLineItem,
   RestaurantProfile,
   RestaurantSlugIndex,
 } from './types';
@@ -35,11 +35,9 @@ export interface PublishedMenuPayload {
 export interface SubmitCustomerOrderInput {
   restaurantId: string;
   tableNumber: string;
-  items: OrderLineItem[];
-  subtotalMinor: number;
-  taxMinor: number;
-  currency: string;
+  items: OrderRequestLineItem[];
   customerNotes?: string;
+  idempotencyKey?: string;
 }
 
 /**
@@ -140,12 +138,16 @@ export async function fetchPublishedMenuBySlug(
 }
 
 /**
- * Submits a validated pending customer order using server timestamps (`serverTimestamp()`)
- * and `pricingVerified: false` so server-side verification can confirm catalog totals.
+ * Submits a customer order exclusively through the `createVerifiedOrder`
+ * Cloud Function v2 callable endpoint.
+ *
+ * Client-side price, tax, discount, and total values are never sent or trusted;
+ * the server fetches authoritative prices from Firestore and returns the
+ * verified order ID and total.
  */
 export async function submitCustomerOrder(
   input: SubmitCustomerOrderInput
-): Promise<FirestoreResult<{ orderId: string }>> {
+): Promise<FirestoreResult<CreateVerifiedOrderResponse>> {
   const services = getFirebaseServices();
   if (!services) {
     return {
@@ -153,40 +155,45 @@ export async function submitCustomerOrder(
       error: {
         code: 'FIREBASE_NOT_CONFIGURED',
         message:
-          'Cloud Firestore is not connected in this environment. Configure VITE_FIREBASE_* variables in .env.local to submit orders.',
+          'Firebase services are not connected in this environment. Configure VITE_FIREBASE_* variables in .env.local to submit orders.',
+      },
+    };
+  }
+
+  if (!services.auth.currentUser) {
+    return {
+      ok: false,
+      error: {
+        code: 'UNAUTHENTICATED',
+        message: 'Customer authentication is required before placing an order.',
       },
     };
   }
 
   try {
-    const ordersRef = collection(
-      services.db,
-      tenantPaths.ordersCollection(input.restaurantId)
-    );
-    const orderDocRef = doc(ordersRef);
-    const currentUid = services.auth.currentUser?.uid;
-
-    const payload: CreateOrderPayload = {
-      id: orderDocRef.id,
-      restaurantId: input.restaurantId,
+    const requestPayload: CreateVerifiedOrderRequest = {
+      restaurantId: input.restaurantId.trim(),
       tableNumber: input.tableNumber.trim(),
-      status: 'pending',
-      items: input.items,
-      subtotalMinor: input.subtotalMinor,
-      taxMinor: input.taxMinor,
-      totalMinor: input.subtotalMinor + input.taxMinor,
-      currency: input.currency,
-      pricingVerified: false,
+      items: input.items.map((item) => ({
+        menuItemId: item.menuItemId.trim(),
+        quantity: item.quantity,
+        ...(item.notes?.trim() ? { notes: item.notes.trim() } : {}),
+      })),
       ...(input.customerNotes?.trim()
         ? { customerNotes: input.customerNotes.trim() }
         : {}),
-      ...(currentUid ? { customerUid: currentUid } : {}),
-      createdAt: serverTimestamp(),
-      updatedAt: serverTimestamp(),
+      ...(input.idempotencyKey?.trim()
+        ? { idempotencyKey: input.idempotencyKey.trim() }
+        : {}),
     };
 
-    await setDoc(orderDocRef, payload);
-    return { ok: true, data: { orderId: orderDocRef.id } };
+    const createVerifiedOrderFn = httpsCallable<
+      CreateVerifiedOrderRequest,
+      CreateVerifiedOrderResponse
+    >(services.functions, 'createVerifiedOrder');
+
+    const response = await createVerifiedOrderFn(requestPayload);
+    return { ok: true, data: response.data };
   } catch (error) {
     return { ok: false, error: mapFirebaseError(error) };
   }

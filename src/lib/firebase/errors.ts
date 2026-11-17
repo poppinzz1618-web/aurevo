@@ -2,7 +2,12 @@ import { FirebaseError } from 'firebase/app';
 
 export type AurevoFirebaseErrorCode =
   | 'FIREBASE_NOT_CONFIGURED'
+  | 'UNAUTHENTICATED'
   | 'INVALID_CREDENTIALS'
+  | 'INVALID_ARGUMENT'
+  | 'NOT_FOUND'
+  | 'FAILED_PRECONDITION'
+  | 'ALREADY_EXISTS'
   | 'ROLE_MISMATCH'
   | 'PERMISSION_DENIED'
   | 'NETWORK_UNAVAILABLE'
@@ -32,11 +37,38 @@ export function mapFirebaseError(error: unknown): AurevoServiceError {
         };
       case 'auth/network-request-failed':
       case 'unavailable':
+      case 'functions/unavailable':
         return {
           code: 'NETWORK_UNAVAILABLE',
           message: 'Unable to reach Firebase services. Verify your network connection and Firebase configuration.',
         };
+      case 'functions/unauthenticated':
+        return {
+          code: 'UNAUTHENTICATED',
+          message: error.message || 'Customer authentication is required to submit an order.',
+        };
+      case 'functions/invalid-argument':
+        return {
+          code: 'INVALID_ARGUMENT',
+          message: error.message || 'The submitted order request contains invalid fields.',
+        };
+      case 'functions/not-found':
+        return {
+          code: 'NOT_FOUND',
+          message: error.message || 'The requested restaurant or menu item could not be found.',
+        };
+      case 'functions/failed-precondition':
+        return {
+          code: 'FAILED_PRECONDITION',
+          message: error.message || 'This order cannot be placed due to restaurant or menu availability.',
+        };
+      case 'functions/already-exists':
+        return {
+          code: 'ALREADY_EXISTS',
+          message: error.message || 'Duplicate submission conflict for the provided idempotency key.',
+        };
       case 'permission-denied':
+      case 'functions/permission-denied':
         return {
           code: 'PERMISSION_DENIED',
           message: 'Access denied by Firestore security rules for the requested tenant resource.',

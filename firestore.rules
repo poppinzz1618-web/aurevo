@@ -13,10 +13,12 @@ rules_version = '2';
 // 3. Public reads are strictly limited to active/published restaurant profiles,
 //    active slugs, visible categories, published items in visible categories,
 //    and active tables.
-// 4. Every order line item (`items[0..19]`) and all monetary fields are validated
-//    on creation, with `pricingVerified == false` enforced for server verification.
-// 5. Orders cannot be deleted by clients or restaurant owners, and owner updates
-//    are strictly confined to valid status workflow transitions.
+// 4. Direct client order creation is denied (`allow create: if false;`). Orders
+//    are created exclusively server-side by the `createVerifiedOrder` Cloud
+//    Function v2 after fetching authoritative menu item prices from Firestore
+//    and computing verified totals (`pricingVerified: true`).
+// 5. Orders cannot be deleted by clients or restaurant owners; customers and
+//    owners cannot modify verified line items, prices, or totals.
 
 service cloud.firestore {
   match /databases/{database}/documents {
@@ -110,7 +112,7 @@ service cloud.firestore {
     }
 
     // -----------------------------------------------------------------------
-    // Bounded Array Validators (Never assume items[0] validates all elements)
+    // Bounded Array Validators
     // -----------------------------------------------------------------------
     function isValidDietaryTagAt(tags, idx) {
       return tags.size() <= idx || isValidString(tags[idx], 1, 32);
@@ -129,48 +131,6 @@ service cloud.firestore {
         && isValidDietaryTagAt(tags, 7)
         && isValidDietaryTagAt(tags, 8)
         && isValidDietaryTagAt(tags, 9);
-    }
-
-    function isValidOrderLineItem(item) {
-      return item is map
-        && item.keys().hasAll(['menuItemId', 'name', 'unitPriceMinor', 'quantity'])
-        && item.keys().hasOnly(['menuItemId', 'name', 'unitPriceMinor', 'quantity', 'notes'])
-        && isValidId(item.menuItemId)
-        && isValidString(item.name, 1, 120)
-        && item.unitPriceMinor is int && item.unitPriceMinor >= 0 && item.unitPriceMinor <= 100000000
-        && item.quantity is int && item.quantity >= 1 && item.quantity <= 99
-        && (!('notes' in item) || isValidString(item.notes, 0, 200));
-    }
-
-    function isValidOrderLineItemAt(items, idx) {
-      return items.size() <= idx || isValidOrderLineItem(items[idx]);
-    }
-
-    // Explicitly validates every element up to the enforced max size of 20 line items.
-    function areAllOrderLineItemsValid(items) {
-      return items is list
-        && items.size() >= 1
-        && items.size() <= 20
-        && isValidOrderLineItemAt(items, 0)
-        && isValidOrderLineItemAt(items, 1)
-        && isValidOrderLineItemAt(items, 2)
-        && isValidOrderLineItemAt(items, 3)
-        && isValidOrderLineItemAt(items, 4)
-        && isValidOrderLineItemAt(items, 5)
-        && isValidOrderLineItemAt(items, 6)
-        && isValidOrderLineItemAt(items, 7)
-        && isValidOrderLineItemAt(items, 8)
-        && isValidOrderLineItemAt(items, 9)
-        && isValidOrderLineItemAt(items, 10)
-        && isValidOrderLineItemAt(items, 11)
-        && isValidOrderLineItemAt(items, 12)
-        && isValidOrderLineItemAt(items, 13)
-        && isValidOrderLineItemAt(items, 14)
-        && isValidOrderLineItemAt(items, 15)
-        && isValidOrderLineItemAt(items, 16)
-        && isValidOrderLineItemAt(items, 17)
-        && isValidOrderLineItemAt(items, 18)
-        && isValidOrderLineItemAt(items, 19);
     }
 
     // -----------------------------------------------------------------------
@@ -281,33 +241,16 @@ service cloud.firestore {
         && isValidString(data.qrPath, 1, 200);
     }
 
-    function isValidOrderCreate(data, restaurantId, orderId) {
-      return data.keys().hasAll([
-          'id', 'restaurantId', 'tableNumber', 'status', 'items',
-          'subtotalMinor', 'taxMinor', 'totalMinor', 'currency',
-          'pricingVerified', 'createdAt', 'updatedAt'
-        ])
-        && data.keys().hasOnly([
-          'id', 'restaurantId', 'tableNumber', 'status', 'items',
-          'subtotalMinor', 'taxMinor', 'totalMinor', 'currency',
-          'pricingVerified', 'customerNotes', 'customerUid',
-          'createdAt', 'updatedAt'
-        ])
-        && data.id == orderId
-        && data.restaurantId == restaurantId
-        && isValidString(data.tableNumber, 1, 24)
-        && data.tableNumber.matches('^[a-zA-Z0-9_\\-]+$')
-        && data.status == 'pending'
-        && data.pricingVerified == false
-        && areAllOrderLineItemsValid(data.items)
-        && data.subtotalMinor is int && data.subtotalMinor >= 0 && data.subtotalMinor <= 100000000
-        && data.taxMinor is int && data.taxMinor >= 0 && data.taxMinor <= 50000000
-        && data.totalMinor is int && data.totalMinor == data.subtotalMinor + data.taxMinor
-        && data.currency == get(/databases/$(database)/documents/restaurants/$(restaurantId)).data.currency
-        && (!('customerNotes' in data) || isValidString(data.customerNotes, 0, 400))
-        && (!('customerUid' in data) || (isAuthenticated() && data.customerUid == request.auth.uid))
-        && data.createdAt == request.time
-        && data.updatedAt == request.time;
+    function hasImmutableOrderFinancials() {
+      return incoming().id == existing().id
+        && incoming().restaurantId == existing().restaurantId
+        && incoming().tableNumber == existing().tableNumber
+        && incoming().items == existing().items
+        && incoming().subtotalMinor == existing().subtotalMinor
+        && incoming().taxMinor == existing().taxMinor
+        && incoming().totalMinor == existing().totalMinor
+        && incoming().currency == existing().currency
+        && incoming().createdAt == existing().createdAt;
     }
 
     function isValidOrderStatusTransition(prevStatus, nextStatus) {
@@ -552,7 +495,7 @@ service cloud.firestore {
           && (isSuperAdmin() || isActiveTenantOwner(restaurantId));
       }
 
-      // Customer Orders (Strictly isolated per restaurant; immutable financial ledger)
+      // Customer Orders (Server-verified creation only; strictly isolated per restaurant)
       match /orders/{orderId} {
         allow get: if isValidId(restaurantId) && isValidId(orderId) && (
           isSuperAdmin()
@@ -563,29 +506,37 @@ service cloud.firestore {
           isSuperAdmin()
           || isActiveTenantOwner(restaurantId)
         );
-        allow create: if isValidId(restaurantId) && isValidId(orderId)
-          && isPublishedRestaurant(restaurantId)
-          && isValidOrderCreate(incoming(), restaurantId, orderId);
-        allow update: if isValidId(restaurantId) && isValidId(orderId) && (
-          (
-            isSuperAdmin()
-            && incoming().diff(existing()).affectedKeys().hasOnly([
-              'status', 'pricingVerified', 'updatedAt'
-            ])
-            && incoming().status in ['pending', 'confirmed', 'preparing', 'ready', 'served', 'cancelled']
-            && incoming().pricingVerified is bool
-            && incoming().updatedAt == request.time
-          )
-          || (
-            isActiveTenantOwner(restaurantId)
-            && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt'])
-            && existing().status in ['pending', 'confirmed', 'preparing', 'ready']
-            && isValidOrderStatusTransition(existing().status, incoming().status)
-            && incoming().updatedAt == request.time
-          )
-        );
+        // Direct client order creation is forbidden; orders must go through createVerifiedOrder.
+        allow create: if false;
+        allow update: if isValidId(restaurantId)
+          && isValidId(orderId)
+          && hasImmutableOrderFinancials()
+          && incoming().updatedAt == request.time
+          && (
+            (
+              isSuperAdmin()
+              && incoming().diff(existing()).affectedKeys().hasOnly([
+                'status', 'updatedAt'
+              ])
+              && incoming().status in ['pending', 'confirmed', 'preparing', 'ready', 'served', 'cancelled']
+              && incoming().pricingVerified == existing().pricingVerified
+            )
+            || (
+              isActiveTenantOwner(restaurantId)
+              && existing().pricingVerified == true
+              && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt'])
+              && existing().status in ['pending', 'confirmed', 'preparing', 'ready']
+              && isValidOrderStatusTransition(existing().status, incoming().status)
+              && incoming().pricingVerified == existing().pricingVerified
+            )
+          );
         // Preserve financial & operational audit trail; orders cannot be deleted from clients.
         allow delete: if false;
+      }
+
+      // Server-exclusive atomic idempotency locks for createVerifiedOrder
+      match /orderIdempotency/{idempotencyKeyHash} {
+        allow read, write: if false;
       }
 
       // Restaurant Subscription & Billing State (never public)

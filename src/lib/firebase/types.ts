@@ -124,30 +124,40 @@ export interface Order {
   taxMinor: number;
   totalMinor: number;
   currency: string;
-  /** Always `false` on client-submitted orders until verified server-side */
+  /** Set exclusively server-side (`true`) by the `createVerifiedOrder` Cloud Function */
   pricingVerified: boolean;
   customerNotes?: string;
-  /** Optional Firebase Auth UID (e.g. anonymous diner session) bound to request.auth.uid */
-  customerUid?: string;
+  /** Firebase Auth UID of the authenticated customer who placed the order */
+  customerUid: string;
+  idempotencyKey?: string;
   createdAt: FirestoreTimestamp;
   updatedAt: FirestoreTimestamp;
 }
 
-export interface CreateOrderPayload {
-  id: string;
+export interface OrderRequestLineItem {
+  menuItemId: string;
+  quantity: number;
+  notes?: string;
+}
+
+export interface CreateVerifiedOrderRequest {
   restaurantId: string;
   tableNumber: string;
-  status: 'pending';
-  items: OrderLineItem[];
+  items: OrderRequestLineItem[];
+  customerNotes?: string;
+  idempotencyKey?: string;
+}
+
+export interface CreateVerifiedOrderResponse {
+  orderId: string;
+  restaurantId: string;
   subtotalMinor: number;
   taxMinor: number;
   totalMinor: number;
   currency: string;
-  pricingVerified: false;
-  customerNotes?: string;
-  customerUid?: string;
-  createdAt: FirestoreWriteTimestamp;
-  updatedAt: FirestoreWriteTimestamp;
+  status: 'pending';
+  pricingVerified: true;
+  deduplicated: boolean;
 }
 
 export interface RestaurantSubscription {

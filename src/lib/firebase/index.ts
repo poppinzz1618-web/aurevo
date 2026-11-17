@@ -39,7 +39,8 @@ export {
 } from './paths';
 export type {
   AuthSession,
-  CreateOrderPayload,
+  CreateVerifiedOrderRequest,
+  CreateVerifiedOrderResponse,
   DiningTable,
   FirestoreTimestamp,
   FirestoreWriteTimestamp,
@@ -47,6 +48,7 @@ export type {
   MenuItem,
   Order,
   OrderLineItem,
+  OrderRequestLineItem,
   OrderStatus,
   PlatformSettings,
   RestaurantProfile,

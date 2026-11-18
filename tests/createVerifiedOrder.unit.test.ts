@@ -8,9 +8,23 @@ import {
   type DocumentReferenceLike,
   type DocumentSnapshotLike,
   type FirestoreLike,
+  type ReadWriteTransactionOptionsLike,
   type TransactionLike,
   type VerifiedOrderCallerContext,
+  type WritePreconditionLike,
 } from '../functions/src/createVerifiedOrder';
+
+function makeGrpcError(code: number, message: string): Error & { code: number } {
+  const error = new Error(message) as Error & { code: number };
+  error.code = code;
+  return error;
+}
+
+interface StagedWrite {
+  kind: 'create' | 'set' | 'update';
+  data: Record<string, unknown>;
+  precondition?: WritePreconditionLike;
+}
 
 class InMemoryFirestore implements FirestoreLike {
   private readonly store = new Map<string, Record<string, unknown>>();
@@ -56,55 +70,111 @@ class InMemoryFirestore implements FirestoreLike {
   }
 
   async runTransaction<T>(
-    updateFunction: (tx: TransactionLike) => Promise<T>
+    updateFunction: (tx: TransactionLike) => Promise<T>,
+    transactionOptions?: ReadWriteTransactionOptionsLike
   ): Promise<T> {
-    const maxAttempts = 25;
+    // Mirror @google-cloud/firestore's DEFAULT_MAX_TRANSACTION_ATTEMPTS = 5
+    const maxAttempts = transactionOptions?.maxAttempts ?? 5;
+    let lastError: unknown;
+
     for (let attempt = 0; attempt < maxAttempts; attempt += 1) {
       const readVersions = new Map<string, number>();
-      const pendingWrites = new Map<string, Record<string, unknown>>();
+      const pendingWrites = new Map<string, StagedWrite>();
 
       const tx: TransactionLike = {
         get: async (ref: DocumentReferenceLike): Promise<DocumentSnapshotLike> => {
           // Force async yield so concurrent Promise.all transactions interleave realistically
           await Promise.resolve();
+          const currentVersion = this.versions.get(ref.path) ?? 0;
           if (!readVersions.has(ref.path)) {
-            readVersions.set(ref.path, this.versions.get(ref.path) ?? 0);
+            readVersions.set(ref.path, currentVersion);
           }
-          const staged = pendingWrites.get(ref.path);
+          const staged = pendingWrites.get(ref.path)?.data;
           const existing = staged ?? this.store.get(ref.path);
           return {
             id: ref.id,
             exists: existing !== undefined,
+            updateTime: existing !== undefined ? currentVersion : undefined,
             data: () => (existing ? structuredClone(existing) : undefined),
           };
         },
+        create: (ref: DocumentReferenceLike, data: Record<string, unknown>) => {
+          pendingWrites.set(ref.path, {
+            kind: 'create',
+            data: structuredClone(data),
+            precondition: { exists: false },
+          });
+        },
         set: (ref: DocumentReferenceLike, data: Record<string, unknown>) => {
-          pendingWrites.set(ref.path, structuredClone(data));
+          // Mirror real Firestore: tx.set has NO document precondition
+          pendingWrites.set(ref.path, {
+            kind: 'set',
+            data: structuredClone(data),
+          });
+        },
+        update: (
+          ref: DocumentReferenceLike,
+          data: Record<string, unknown>,
+          precondition?: WritePreconditionLike
+        ) => {
+          pendingWrites.set(ref.path, {
+            kind: 'update',
+            data: structuredClone(data),
+            precondition: precondition ?? { exists: true },
+          });
         },
       };
 
       const result = await updateFunction(tx);
 
-      // Optimistic concurrency check: abort and retry if any read document changed
-      let conflict = false;
+      // Simulate Firestore Emulator behavior:
+      // 1. Existing-doc reads detect version changes -> ABORTED (10), retried by SDK up to maxAttempts.
+      // 2. Non-existent doc reads (version === 0) are NOT aborted by emulator read locks;
+      //    atomicity for new docs depends strictly on write preconditions (tx.create -> ALREADY_EXISTS 6,
+      //    tx.update -> FAILED_PRECONDITION 9), which @google-cloud/firestore does NOT auto-retry!
+      let aborted = false;
       for (const [path, seenVersion] of readVersions.entries()) {
-        if ((this.versions.get(path) ?? 0) !== seenVersion) {
-          conflict = true;
+        if (seenVersion > 0 && (this.versions.get(path) ?? 0) !== seenVersion) {
+          aborted = true;
           break;
         }
       }
-      if (conflict) {
+      if (aborted) {
+        lastError = makeGrpcError(10, '10 ABORTED: Transaction lock contention.');
         continue;
       }
 
-      for (const [path, data] of pendingWrites.entries()) {
-        this.store.set(path, data);
+      for (const [path, write] of pendingWrites.entries()) {
+        const existsNow = this.store.has(path);
+        const currentVersion = this.versions.get(path) ?? 0;
+
+        if (write.kind === 'create' && existsNow) {
+          throw makeGrpcError(6, `6 ALREADY_EXISTS: Document already exists at ${path}.`);
+        }
+        if (write.kind === 'update') {
+          if (!existsNow) {
+            throw makeGrpcError(5, `5 NOT_FOUND: No document to update at ${path}.`);
+          }
+          if (
+            write.precondition?.lastUpdateTime !== undefined &&
+            write.precondition.lastUpdateTime !== currentVersion
+          ) {
+            throw makeGrpcError(
+              9,
+              `9 FAILED_PRECONDITION: Update time mismatch at ${path}.`
+            );
+          }
+        }
+      }
+
+      for (const [path, write] of pendingWrites.entries()) {
+        this.store.set(path, write.data);
         this.versions.set(path, (this.versions.get(path) ?? 0) + 1);
       }
       return result;
     }
 
-    throw new Error('Transaction aborted due to persistent contention.');
+    throw lastError ?? makeGrpcError(10, '10 ABORTED: Max transaction attempts exceeded.');
   }
 }
 
@@ -852,5 +922,102 @@ describe('createVerifiedOrder server verification, App Check, and rate limiting'
     );
     expect(betaOrder.pricingVerified).toBe(true);
     expect(db.countByPrefix('restaurants/rest_a/orders/')).toBe(6);
+  });
+
+  it('deduplicates concurrent identical requests sharing the same idempotencyKey without double-charging quota', async () => {
+    const nowMs = 1_700_000_000_000;
+    const caller = {
+      uid: 'cust_concurrent_idem',
+      appCheck: { appId: '1:1234567890:web:aurevo', exp: Math.floor((nowMs + 3600_000) / 1000) },
+    };
+
+    const payload = {
+      restaurantId: 'rest_a',
+      tableNumber: '07',
+      items: [{ menuItemId: 'item_scallops', quantity: 2 }],
+      idempotencyKey: 'concurrent_idem_key_1',
+    };
+
+    const results = await Promise.all(
+      Array.from({ length: 5 }, () =>
+        executeCreateVerifiedOrder(db, caller, payload, () => SERVER_TS, {
+          getNowMs: () => nowMs,
+          waitMs: async () => Promise.resolve(),
+        })
+      )
+    );
+
+    const uniqueOrderIds = new Set(results.map((r) => r.orderId));
+    expect(uniqueOrderIds.size).toBe(1);
+    expect(results.filter((r) => !r.deduplicated)).toHaveLength(1);
+    expect(results.filter((r) => r.deduplicated)).toHaveLength(4);
+    expect(db.countByPrefix('restaurants/rest_a/orders/')).toBe(1);
+    expect(db.countByPrefix('restaurants/rest_a/orderIdempotency/')).toBe(1);
+
+    const rateDoc = db.read(`orderRateLimits/${computeOrderRateLimitDocId(caller.uid)}`) as {
+      recentOrderTimestampsMs: number[];
+    };
+    expect(rateDoc.recentOrderTimestampsMs).toHaveLength(1);
+  });
+
+  it('retries ALREADY_EXISTS and FAILED_PRECONDITION contention without retrying rejected requests or leaking partial locks', async () => {
+    const nowMs = 1_700_000_000_000;
+    const caller = {
+      uid: 'cust_partial_window',
+      appCheck: { appId: '1:1234567890:web:aurevo', exp: Math.floor((nowMs + 3600_000) / 1000) },
+    };
+
+    // Pre-consume 3 of 5 slots so only 2 slots remain before the concurrent burst
+    for (let i = 0; i < 3; i += 1) {
+      await executeCreateVerifiedOrder(
+        db,
+        caller,
+        {
+          restaurantId: 'rest_a',
+          tableNumber: '01',
+          items: [{ menuItemId: 'item_scallops', quantity: 1 }],
+        },
+        () => SERVER_TS,
+        { getNowMs: () => nowMs + i * 10 }
+      );
+    }
+
+    const burstOutcomes = await Promise.allSettled(
+      Array.from({ length: 6 }, (_, idx) =>
+        executeCreateVerifiedOrder(
+          db,
+          caller,
+          {
+            restaurantId: 'rest_a',
+            tableNumber: `1${idx}`,
+            items: [{ menuItemId: 'item_scallops', quantity: 1 }],
+            idempotencyKey: `burst_idem_key_${idx}_1234`,
+          },
+          () => SERVER_TS,
+          {
+            getNowMs: () => nowMs + 100,
+            waitMs: async () => Promise.resolve(),
+          }
+        )
+      )
+    );
+
+    const succeeded = burstOutcomes.filter((r) => r.status === 'fulfilled');
+    const rejected = burstOutcomes.filter((r) => r.status === 'rejected');
+
+    expect(succeeded).toHaveLength(2);
+    expect(rejected).toHaveLength(4);
+    for (const failure of rejected) {
+      expect(failure.reason).toMatchObject({ code: 'resource-exhausted' });
+    }
+
+    // Total orders = 3 pre-existing + 2 from burst = 5; rejected requests left no partial idempotency locks
+    expect(db.countByPrefix('restaurants/rest_a/orders/')).toBe(5);
+    expect(db.countByPrefix('restaurants/rest_a/orderIdempotency/')).toBe(2);
+
+    const rateDoc = db.read(`orderRateLimits/${computeOrderRateLimitDocId(caller.uid)}`) as {
+      recentOrderTimestampsMs: number[];
+    };
+    expect(rateDoc.recentOrderTimestampsMs).toHaveLength(5);
   });
 });

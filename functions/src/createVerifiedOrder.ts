@@ -69,9 +69,15 @@ export interface CreateVerifiedOrderResult {
   deduplicated: boolean;
 }
 
+export interface WritePreconditionLike {
+  readonly lastUpdateTime?: unknown;
+  readonly exists?: boolean;
+}
+
 export interface DocumentSnapshotLike {
   readonly id: string;
   readonly exists: boolean;
+  readonly updateTime?: unknown;
   data(): Record<string, unknown> | undefined;
 }
 
@@ -86,17 +92,34 @@ export interface CollectionReferenceLike {
 
 export interface TransactionLike {
   get(ref: DocumentReferenceLike): Promise<DocumentSnapshotLike>;
+  create(ref: DocumentReferenceLike, data: Record<string, unknown>): unknown;
   set(ref: DocumentReferenceLike, data: Record<string, unknown>): unknown;
+  update(
+    ref: DocumentReferenceLike,
+    data: Record<string, unknown>,
+    precondition?: WritePreconditionLike
+  ): unknown;
+}
+
+export interface ReadWriteTransactionOptionsLike {
+  readOnly?: false;
+  maxAttempts?: number;
 }
 
 export interface FirestoreLike {
   doc(documentPath: string): DocumentReferenceLike;
   collection(collectionPath: string): CollectionReferenceLike;
-  runTransaction<T>(updateFunction: (tx: TransactionLike) => Promise<T>): Promise<T>;
+  runTransaction<T>(
+    updateFunction: (tx: TransactionLike) => Promise<T>,
+    transactionOptions?: ReadWriteTransactionOptionsLike
+  ): Promise<T>;
 }
 
 export interface ExecuteCreateVerifiedOrderOptions {
   getNowMs?: () => number;
+  maxTransactionAttempts?: number;
+  maxContentionRetries?: number;
+  waitMs?: (ms: number) => Promise<void>;
 }
 
 export const ORDER_RATE_LIMIT_MAX_ORDERS = 5;
@@ -146,6 +169,55 @@ function formatRetryWait(retryAfterSeconds: number): string {
   }
   const minutes = Math.ceil(retryAfterSeconds / 60);
   return `${minutes} minute${minutes === 1 ? '' : 's'}`;
+}
+
+const DEFAULT_MAX_TRANSACTION_ATTEMPTS = 15;
+const DEFAULT_MAX_CONTENTION_RETRIES = 12;
+
+function isFirestoreTransactionContentionError(error: unknown): boolean {
+  if (error instanceof VerifiedOrderServiceError) {
+    return false;
+  }
+  if (typeof error !== 'object' || error === null) {
+    return false;
+  }
+
+  const code = (error as { code?: unknown }).code;
+  if (
+    code === 6 || // gRPC ALREADY_EXISTS (e.g. tx.create lost race)
+    code === 9 || // gRPC FAILED_PRECONDITION (e.g. lastUpdateTime precondition mismatch)
+    code === 10 || // gRPC ABORTED (concurrent transaction lock contention)
+    code === 409 // HTTP 409 Conflict
+  ) {
+    return true;
+  }
+
+  if (typeof code === 'string') {
+    const normalized = code.trim().toUpperCase();
+    if (
+      normalized === '6' ||
+      normalized === '9' ||
+      normalized === '10' ||
+      normalized === '409' ||
+      normalized === 'ALREADY_EXISTS' ||
+      normalized === 'FAILED_PRECONDITION' ||
+      normalized === 'ABORTED'
+    ) {
+      return true;
+    }
+  }
+
+  return false;
+}
+
+function defaultWaitMs(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+function computeContentionBackoffMs(retryIndex: number): number {
+  const baseMs = Math.min(120, Math.round(15 * Math.pow(1.35, retryIndex)));
+  const jitterMs = Math.floor(Math.random() * 25);
+  return baseMs + jitterMs;
 }
 
 function assertValidCallerContext(
@@ -391,54 +463,66 @@ export async function executeCreateVerifiedOrder(
     ? db.doc(`restaurants/${request.restaurantId}/orderIdempotency/${idemDocId}`)
     : null;
 
-  return db.runTransaction(async (tx) => {
-    const attemptNowMs = getNowMs();
+  const maxTransactionAttempts =
+    options?.maxTransactionAttempts ?? DEFAULT_MAX_TRANSACTION_ATTEMPTS;
+  const maxContentionRetries =
+    options?.maxContentionRetries ?? DEFAULT_MAX_CONTENTION_RETRIES;
+  const waitMs = options?.waitMs ?? defaultWaitMs;
 
-    // 1. Atomic idempotency check (duplicate retries do NOT consume extra rate-limit allowance)
-    if (idemRef) {
-      const idemSnap = await tx.get(idemRef);
-      if (idemSnap.exists) {
-        const idemData = (idemSnap.data() ?? {}) as {
-          orderId?: unknown;
-          customerUid?: unknown;
-          requestHash?: unknown;
-        };
+  const runAttempt = (): Promise<CreateVerifiedOrderResult> =>
+    db.runTransaction(
+      async (tx) => {
+        const attemptNowMs = getNowMs();
+        let idemSnapExisted = false;
+        let idemSnapUpdateTime: unknown;
 
-        if (
-          idemData.customerUid !== authenticatedUid ||
-          idemData.requestHash !== requestHash ||
-          typeof idemData.orderId !== 'string'
-        ) {
-          throw new VerifiedOrderServiceError(
-            'already-exists',
-            'This idempotency key has already been used for a different order request.'
-          );
+        // 1. Atomic idempotency check (duplicate retries do NOT consume extra rate-limit allowance)
+        if (idemRef) {
+          const idemSnap = await tx.get(idemRef);
+          if (idemSnap.exists) {
+            idemSnapExisted = true;
+            idemSnapUpdateTime = idemSnap.updateTime;
+            const idemData = (idemSnap.data() ?? {}) as {
+              orderId?: unknown;
+              customerUid?: unknown;
+              requestHash?: unknown;
+            };
+
+            if (
+              idemData.customerUid !== authenticatedUid ||
+              idemData.requestHash !== requestHash ||
+              typeof idemData.orderId !== 'string'
+            ) {
+              throw new VerifiedOrderServiceError(
+                'already-exists',
+                'This idempotency key has already been used for a different order request.'
+              );
+            }
+
+            const existingOrderSnap = await tx.get(
+              db.doc(`restaurants/${request.restaurantId}/orders/${idemData.orderId}`)
+            );
+            if (existingOrderSnap.exists) {
+              const existingOrder = existingOrderSnap.data() as {
+                subtotalMinor: number;
+                taxMinor: number;
+                totalMinor: number;
+                currency: string;
+              };
+              return {
+                orderId: existingOrderSnap.id,
+                restaurantId: request.restaurantId,
+                subtotalMinor: existingOrder.subtotalMinor,
+                taxMinor: existingOrder.taxMinor,
+                totalMinor: existingOrder.totalMinor,
+                currency: existingOrder.currency,
+                status: 'pending',
+                pricingVerified: true,
+                deduplicated: true,
+              };
+            }
+          }
         }
-
-        const existingOrderSnap = await tx.get(
-          db.doc(`restaurants/${request.restaurantId}/orders/${idemData.orderId}`)
-        );
-        if (existingOrderSnap.exists) {
-          const existingOrder = existingOrderSnap.data() as {
-            subtotalMinor: number;
-            taxMinor: number;
-            totalMinor: number;
-            currency: string;
-          };
-          return {
-            orderId: existingOrderSnap.id,
-            restaurantId: request.restaurantId,
-            subtotalMinor: existingOrder.subtotalMinor,
-            taxMinor: existingOrder.taxMinor,
-            totalMinor: existingOrder.totalMinor,
-            currency: existingOrder.currency,
-            status: 'pending',
-            pricingVerified: true,
-            deduplicated: true,
-          };
-        }
-      }
-    }
 
     // 2. Read parent restaurant and per-UID rate-limit record together before any writes
     const [restaurantSnap, rateLimitSnap] = await Promise.all([
@@ -637,8 +721,7 @@ export async function executeCreateVerifiedOrder(
             (ts): ts is number =>
               typeof ts === 'number' &&
               Number.isFinite(ts) &&
-              ts > windowStartMs &&
-              ts <= attemptNowMs
+              ts > windowStartMs
           )
           .sort((a, b) => a - b)
       : [];
@@ -710,24 +793,43 @@ export async function executeCreateVerifiedOrder(
       updatedAt: now,
     };
 
-    tx.set(orderRef, orderDocument);
-    tx.set(rateLimitRef, {
+    const rateLimitPayload: Record<string, unknown> = {
       uidHash,
       windowMs: ORDER_RATE_LIMIT_WINDOW_MS,
       maxOrders: ORDER_RATE_LIMIT_MAX_ORDERS,
       recentOrderTimestampsMs: [...activeTimestamps, attemptNowMs],
       expiresAtMs: attemptNowMs + ORDER_RATE_LIMIT_WINDOW_MS,
       updatedAt: now,
-    });
+    };
+
+    tx.create(orderRef, orderDocument);
+    if (rateLimitSnap.exists) {
+      const rateLimitPrecondition: WritePreconditionLike =
+        rateLimitSnap.updateTime !== undefined
+          ? { lastUpdateTime: rateLimitSnap.updateTime }
+          : { exists: true };
+      tx.update(rateLimitRef, rateLimitPayload, rateLimitPrecondition);
+    } else {
+      tx.create(rateLimitRef, rateLimitPayload);
+    }
 
     if (idemRef) {
-      tx.set(idemRef, {
+      const idemPayload: Record<string, unknown> = {
         orderId: orderRef.id,
         restaurantId: request.restaurantId,
         customerUid: authenticatedUid,
         requestHash,
         createdAt: now,
-      });
+      };
+      if (idemSnapExisted) {
+        const idemPrecondition: WritePreconditionLike =
+          idemSnapUpdateTime !== undefined
+            ? { lastUpdateTime: idemSnapUpdateTime }
+            : { exists: true };
+        tx.update(idemRef, idemPayload, idemPrecondition);
+      } else {
+        tx.create(idemRef, idemPayload);
+      }
     }
 
     return {
@@ -741,5 +843,21 @@ export async function executeCreateVerifiedOrder(
       pricingVerified: true,
       deduplicated: false,
     };
-  });
+      },
+      { maxAttempts: maxTransactionAttempts }
+    );
+
+  let lastContentionError: unknown;
+  for (let retry = 0; retry <= maxContentionRetries; retry += 1) {
+    try {
+      return await runAttempt();
+    } catch (error) {
+      if (!isFirestoreTransactionContentionError(error) || retry === maxContentionRetries) {
+        throw error;
+      }
+      lastContentionError = error;
+      await waitMs(computeContentionBackoffMs(retry));
+    }
+  }
+  throw lastContentionError;
 }

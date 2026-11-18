@@ -540,6 +540,71 @@ describe('createVerifiedOrder Cloud Function v2 Emulator Integration', () => {
         collection(ctx.firestore(), 'restaurants/rest_a/orders')
       );
       expect(ordersSnap.size).toBe(5);
+      const idemSnap = await getDocs(
+        collection(ctx.firestore(), 'restaurants/rest_a/orderIdempotency')
+      );
+      expect(idemSnap.size).toBe(0);
+    });
+  });
+
+  it('deduplicates concurrent identical requests with the same idempotencyKey and leaves no partial locks on rejection in Firestore Emulator', async () => {
+    const callOrder = httpsCallable<Record<string, unknown>, CreateVerifiedOrderResponse>(
+      clientFunctions,
+      'createVerifiedOrder'
+    );
+
+    const concurrentIdemOutcomes = await Promise.all(
+      Array.from({ length: 4 }, () =>
+        callOrder({
+          restaurantId: 'rest_a',
+          tableNumber: '06',
+          items: [{ menuItemId: 'item_public', quantity: 2 }],
+          idempotencyKey: 'emu_concurrent_idem_0001',
+        })
+      )
+    );
+
+    const uniqueOrderIds = new Set(
+      concurrentIdemOutcomes.map((res) => res.data.orderId)
+    );
+    expect(uniqueOrderIds.size).toBe(1);
+    expect(
+      concurrentIdemOutcomes.filter((res) => !res.data.deduplicated)
+    ).toHaveLength(1);
+    expect(
+      concurrentIdemOutcomes.filter((res) => res.data.deduplicated)
+    ).toHaveLength(3);
+
+    // 4 remaining slots should still be available for the same UID, and the 6th unique order rejected
+    const burstOutcomes = await Promise.allSettled(
+      Array.from({ length: 6 }, (_, idx) =>
+        callOrder({
+          restaurantId: 'rest_a',
+          tableNumber: `1${idx}`,
+          items: [{ menuItemId: 'item_public', quantity: 1 }],
+          idempotencyKey: `emu_remaining_idem_${idx}`,
+        })
+      )
+    );
+
+    const fulfilled = burstOutcomes.filter((o) => o.status === 'fulfilled');
+    const rejected = burstOutcomes.filter((o) => o.status === 'rejected');
+    expect(fulfilled).toHaveLength(4);
+    expect(rejected).toHaveLength(2);
+    for (const rejection of rejected) {
+      expect(rejection.reason).toMatchObject({ code: 'functions/resource-exhausted' });
+    }
+
+    await testEnv.withSecurityRulesDisabled(async (ctx) => {
+      const ordersSnap = await getDocs(
+        collection(ctx.firestore(), 'restaurants/rest_a/orders')
+      );
+      expect(ordersSnap.size).toBe(5);
+      const idemSnap = await getDocs(
+        collection(ctx.firestore(), 'restaurants/rest_a/orderIdempotency')
+      );
+      // 1 from the concurrent idempotent group + 4 accepted new orders; 0 partial locks for the 2 rejected orders
+      expect(idemSnap.size).toBe(5);
     });
   });
 });

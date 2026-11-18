@@ -57,11 +57,13 @@ Every independent restaurant operates inside an isolated Firestore subtree:
 | `restaurants/{restaurantId}/categories/*` | Public read when published; bound Owner CRUD |
 | `restaurants/{restaurantId}/menuItems/*` | Public read when published; bound Owner CRUD |
 | `restaurants/{restaurantId}/tables/*` | Public `get` when published; bound Owner CRUD |
-| `restaurants/{restaurantId}/orders/*` | Validated public `create`; bound Owner read & fulfillment |
+| `restaurants/{restaurantId}/orders/*` | Server-verified `createVerifiedOrder` creation only; bound Owner read & status transitions |
+| `restaurants/{restaurantId}/orderIdempotency/*` | Server-exclusive atomic idempotency locks (`allow read, write: if false`) |
 | `restaurants/{restaurantId}/subscription/current` | Bound Owner read; Super Admin write |
 | `users/{uid}` | Owner self-read (`uid == request.auth.uid`); Super Admin manage |
 | `supportTickets/{ticketId}` | Tenant-scoped read/create; Super Admin manage |
 | `platformSettings/{docId}` | Super Admin exclusive |
+| `orderRateLimits/{uidHash}` | Server-exclusive rolling-window rate-limit records (`allow read, write: if false`) |
 
 Role-based access control relies on server-minted Firebase Authentication custom claims (`role: 'restaurant_owner'` + `restaurantId`, or `role: 'super_admin'`).
 
@@ -70,8 +72,9 @@ Role-based access control relies on server-minted Firebase Authentication custom
 ## Local Development
 
 ```bash
-# 1. Install dependencies
+# 1. Install dependencies (root + Cloud Functions)
 npm install
+npm --prefix functions install
 
 # 2. Copy the environment variable template
 cp .env.example .env.local
@@ -83,30 +86,48 @@ npm run dev
 ### Verification Commands
 
 ```bash
-# TypeScript type-check
+# TypeScript type-check (web + Cloud Functions)
 npm run lint
+npm --prefix functions run lint
 
-# Production bundle build
+# Build web bundle & Cloud Functions
 npm run build
+npm --prefix functions run build
+
+# Lint Firestore Security Rules
+npm run lint:rules
+
+# Run Cloud Functions & App Check unit tests
+npm run test:functions
+
+# Run Firestore Rules & Cloud Functions Emulator integration tests (requires Java 21+)
+npm run test:rules
+npm run test:functions:emulator
 ```
 
 ---
 
-## Firebase Setup Requirements (Free-Tier Spark Plan Compatible)
+## Firebase Setup & App Check Configuration
 
-Milestone 1 runs cleanly without Firebase credentials and transparently reports unconfigured status rather than simulating fake logins or fabricated records. To connect Firebase for Milestone 2+:
-
-1. Create a Firebase project in the [Firebase Console](https://console.firebase.google.com/) (Spark free tier is sufficient for initial development).
-2. Enable **Authentication** (Email/Password sign-in method).
-3. Create a **Cloud Firestore** database in production mode.
-4. Enable **Cloud Storage** when preparing food photo uploads (or use local Firebase Emulators during free-tier development).
-5. Register a **Web App** in Firebase Project Settings and copy its public client config into `.env.local` using `.env.example` as a guide.
-6. Install the Firebase CLI (`npm install -g firebase-tools`), review `firestore.rules`, test locally with `firebase emulators:start`, and deploy rules and hosting:
-   ```bash
-   firebase deploy --only firestore:rules,firestore:indexes
-   npm run build && firebase deploy --only hosting
-   ```
-7. Provision `restaurant_owner` (with `restaurantId`) and `super_admin` custom claims using a trusted server-side Firebase Admin SDK script or Cloud Function—never via client code.
+1. Create or open your Firebase project (`aurevo-50fac`) in the [Firebase Console](https://console.firebase.google.com/).
+2. Enable **Authentication** (Email/Password sign-in method, plus Anonymous or customer sign-in for dining checkout).
+3. Create a **Cloud Firestore** database in production mode (`asia-south1`).
+4. Register a **Web App** in Firebase Project Settings and copy its public client config into `.env.local` using `.env.example` as a guide.
+5. **Configure Firebase App Check (reCAPTCHA Enterprise / Fraud Defense)**:
+   1. In Google Cloud / reCAPTCHA Enterprise, create a score-based **reCAPTCHA Enterprise** site key for your AUREVO domains (e.g., `localhost` for local testing and your production Hosting/custom domain).
+   2. Open **Firebase Console → App Check → Apps**, select your registered Web App, choose **reCAPTCHA Enterprise**, and link your Enterprise key configuration in Firebase Console (never place any secret/API credential in frontend code or `.env*`).
+   3. Copy the **public reCAPTCHA Enterprise Site Key** into `VITE_FIREBASE_APPCHECK_SITE_KEY` in `.env.local` (and in your deployment environment variables).
+   4. For local non-emulator development against a live project, generate a **Debug Token** in **Firebase Console → App Check → Apps → Manage debug tokens** and set it locally in `.env.local` only when `VITE_FIREBASE_USE_EMULATORS="true"`.
+   5. Keep **Cloud Functions** App Check enforcement enabled (`enforceAppCheck: true` is configured on `createVerifiedOrder`).
+6. **Deployment & Billing Requirements (when ready to deploy)**:
+   - Cloud Functions v2 (`createVerifiedOrder` in `asia-south1`) requires upgrading the Firebase project to the **Blaze (pay-as-you-go)** plan in Firebase Console before running `firebase deploy --only functions`.
+   - Deploy security rules, indexes, functions, and hosting explicitly when ready:
+     ```bash
+     firebase deploy --only firestore:rules,firestore:indexes
+     firebase deploy --only functions
+     npm run build && firebase deploy --only hosting
+     ```
+7. Provision `restaurant_owner` (with `restaurantId`) and `super_admin` custom claims using a trusted server-side Firebase Admin SDK script—never via client code.
 
 ---
 

@@ -431,13 +431,30 @@ describe('AUREVO Firestore Security Rules', () => {
       setDoc(doc(ownerADb, 'restaurants/rest_a/orders/order_direct'), directOrderPayload)
     );
 
-    // Server-only orderIdempotency collection is completely inaccessible from clients
+    // Server-only orderIdempotency and orderRateLimits collections are completely inaccessible from clients
     await assertFails(
       getDoc(doc(customerADb, 'restaurants/rest_a/orderIdempotency/some_lock'))
     );
     await assertFails(
       setDoc(doc(ownerADb, 'restaurants/rest_a/orderIdempotency/some_lock'), {
         orderId: 'order_a1',
+      })
+    );
+    await assertFails(getDoc(doc(anonDb, 'orderRateLimits/hash_123')));
+    await assertFails(getDoc(doc(customerADb, 'orderRateLimits/hash_123')));
+    await assertFails(getDoc(doc(ownerADb, 'orderRateLimits/hash_123')));
+    await assertFails(getDoc(doc(adminDb, 'orderRateLimits/hash_123')));
+    await assertFails(getDocs(collection(customerADb, 'orderRateLimits')));
+    await assertFails(
+      setDoc(doc(customerADb, 'orderRateLimits/hash_123'), {
+        uidHash: 'hash_123',
+        recentOrderTimestampsMs: [],
+      })
+    );
+    await assertFails(
+      setDoc(doc(ownerADb, 'orderRateLimits/hash_123'), {
+        uidHash: 'hash_123',
+        recentOrderTimestampsMs: [],
       })
     );
 

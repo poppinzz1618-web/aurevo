@@ -1,13 +1,17 @@
 export {
+  ensureAppCheckInitialized,
   getFirebaseServices,
   initializeFirebase,
   verifyFirebaseInitialization,
+  type AppCheckInitAdapter,
   type FirebaseInitializationStatus,
   type FirebaseServices,
 } from './app';
 export {
+  getAppCheckConfig,
   getFirebaseConfigStatus,
   getFirebaseOptions,
+  type FirebaseAppCheckConfig,
   type FirebaseConfigStatus,
   type FirebaseEnvKeyStatus,
   type FirebaseEnvSource,

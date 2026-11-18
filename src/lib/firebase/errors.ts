@@ -35,6 +35,13 @@ export function mapFirebaseError(error: unknown): AurevoServiceError {
           code: 'TOO_MANY_REQUESTS',
           message: 'Too many sign-in attempts. Wait a few minutes before trying again.',
         };
+      case 'functions/resource-exhausted':
+        return {
+          code: 'TOO_MANY_REQUESTS',
+          message:
+            error.message ||
+            'Order rate limit exceeded. Please wait before placing another order.',
+        };
       case 'auth/network-request-failed':
       case 'unavailable':
       case 'functions/unavailable':
@@ -45,7 +52,15 @@ export function mapFirebaseError(error: unknown): AurevoServiceError {
       case 'functions/unauthenticated':
         return {
           code: 'UNAUTHENTICATED',
-          message: error.message || 'Customer authentication is required to submit an order.',
+          message: error.message || 'Customer authentication and App Check attestation are required to submit an order.',
+        };
+      case 'appCheck/fetch-status-error':
+      case 'appCheck/fetch-network-error':
+      case 'appCheck/recaptcha-error':
+      case 'appCheck/throttled':
+        return {
+          code: 'UNAUTHENTICATED',
+          message: 'Unable to verify App Check attestation. Reload the page and try again.',
         };
       case 'functions/invalid-argument':
         return {

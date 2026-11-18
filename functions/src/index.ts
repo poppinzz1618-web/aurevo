@@ -13,19 +13,31 @@ if (getApps().length === 0) {
 export const createVerifiedOrder = onCall(
   {
     region: 'asia-south1',
+    enforceAppCheck: true,
   },
   async (request) => {
     try {
       const db = getFirestore();
       return await executeCreateVerifiedOrder(
         db,
-        request.auth?.uid,
+        {
+          uid: request.auth?.uid,
+          appCheck: request.app
+            ? {
+                appId: request.app.appId,
+                exp:
+                  typeof request.app.token?.exp === 'number'
+                    ? request.app.token.exp
+                    : null,
+              }
+            : null,
+        },
         request.data,
         () => FieldValue.serverTimestamp()
       );
     } catch (error) {
       if (error instanceof VerifiedOrderServiceError) {
-        throw new HttpsError(error.code, error.message);
+        throw new HttpsError(error.code, error.message, error.details);
       }
       throw new HttpsError(
         'internal',

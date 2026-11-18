@@ -9,7 +9,7 @@ import {
   where,
 } from 'firebase/firestore';
 import { httpsCallable } from 'firebase/functions';
-import { getFirebaseServices } from './app';
+import { ensureAppCheckInitialized, getFirebaseServices } from './app';
 import { mapFirebaseError, type AurevoServiceError } from './errors';
 import { normalizeRestaurantSlug, tenantPaths } from './paths';
 import type {
@@ -171,6 +171,8 @@ export async function submitCustomerOrder(
   }
 
   try {
+    ensureAppCheckInitialized(services.app);
+
     const requestPayload: CreateVerifiedOrderRequest = {
       restaurantId: input.restaurantId.trim(),
       tableNumber: input.tableNumber.trim(),

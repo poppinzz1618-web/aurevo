@@ -649,5 +649,12 @@ service cloud.firestore {
         && isValidPlatformSettingsData(incoming(), docId);
       allow delete: if isValidId(docId) && isSuperAdmin();
     }
+
+    // -----------------------------------------------------------------------
+    // Server-Exclusive Order Rate-Limit Counters (createVerifiedOrder only)
+    // -----------------------------------------------------------------------
+    match /orderRateLimits/{uidHash} {
+      allow read, write: if false;
+    }
   }
 }

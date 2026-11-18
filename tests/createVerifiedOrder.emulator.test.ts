@@ -5,6 +5,7 @@ import {
   type RulesTestEnvironment,
 } from '@firebase/rules-unit-testing';
 import { deleteApp, initializeApp, type FirebaseApp } from 'firebase/app';
+import { CustomProvider, initializeAppCheck } from 'firebase/app-check';
 import {
   connectAuthEmulator,
   createUserWithEmailAndPassword,
@@ -12,7 +13,14 @@ import {
   signOut,
   type Auth,
 } from 'firebase/auth';
-import { doc, getDoc, setDoc, Timestamp } from 'firebase/firestore';
+import {
+  collection,
+  doc,
+  getDoc,
+  getDocs,
+  setDoc,
+  Timestamp,
+} from 'firebase/firestore';
 import {
   connectFunctionsEmulator,
   getFunctions,
@@ -27,11 +35,39 @@ const RULES_PATH = path.resolve(process.cwd(), 'firestore.rules');
 const EMULATOR_HOST = process.env.VITE_FIREBASE_EMULATOR_HOST || '127.0.0.1';
 const AUTH_PORT = Number(process.env.VITE_FIREBASE_AUTH_EMULATOR_PORT || 9099);
 const FUNCTIONS_PORT = Number(process.env.VITE_FIREBASE_FUNCTIONS_EMULATOR_PORT || 5001);
+const TEST_APP_ID = `1:1234567890:web:${PROJECT_ID}`;
+
+function createTestAppCheckJwt(appId: string, expOffsetSeconds = 3600): string {
+  const nowSec = Math.floor(Date.now() / 1000);
+  const header = Buffer.from(
+    JSON.stringify({ alg: 'RS256', typ: 'JWT' })
+  ).toString('base64url');
+  const payload = Buffer.from(
+    JSON.stringify({
+      sub: appId,
+      aud: [`projects/1234567890`],
+      iss: 'https://firebaseappcheck.googleapis.com/1234567890',
+      iat: nowSec,
+      exp: nowSec + expOffsetSeconds,
+    })
+  ).toString('base64url');
+  return `${header}.${payload}.emulator-signature`;
+}
 
 let testEnv: RulesTestEnvironment;
 let clientApp: FirebaseApp;
 let clientAuth: Auth;
 let clientFunctions: Functions;
+let customerEmailSeq = 0;
+
+async function signInFreshCustomer(authInstance: Auth): Promise<void> {
+  customerEmailSeq += 1;
+  await createUserWithEmailAndPassword(
+    authInstance,
+    `diner-${Date.now()}-${customerEmailSeq}@example.com`,
+    'StrongPass123!'
+  );
+}
 
 async function seedCatalog() {
   await testEnv.withSecurityRulesDisabled(async (ctx) => {
@@ -174,21 +210,26 @@ describe('createVerifiedOrder Cloud Function v2 Emulator Integration', () => {
         apiKey: 'demo-api-key',
         authDomain: `${PROJECT_ID}.firebaseapp.com`,
         projectId: PROJECT_ID,
+        appId: TEST_APP_ID,
       },
       'aurevo-functions-emulator-test'
     );
+    // Node emulator test environment uses CustomProvider (ReCaptchaEnterpriseProvider requires browser DOM)
+    initializeAppCheck(clientApp, {
+      provider: new CustomProvider({
+        getToken: async () => ({
+          token: createTestAppCheckJwt(TEST_APP_ID),
+          expireTimeMillis: Date.now() + 3600_000,
+        }),
+      }),
+      isTokenAutoRefreshEnabled: true,
+    });
     clientAuth = getAuth(clientApp);
     connectAuthEmulator(clientAuth, `http://${EMULATOR_HOST}:${AUTH_PORT}`, {
       disableWarnings: true,
     });
     clientFunctions = getFunctions(clientApp, 'asia-south1');
     connectFunctionsEmulator(clientFunctions, EMULATOR_HOST, FUNCTIONS_PORT);
-
-    await createUserWithEmailAndPassword(
-      clientAuth,
-      `diner-${Date.now()}@example.com`,
-      'StrongPass123!'
-    );
   });
 
   afterAll(async () => {
@@ -203,9 +244,10 @@ describe('createVerifiedOrder Cloud Function v2 Emulator Integration', () => {
   beforeEach(async () => {
     await testEnv.clearFirestore();
     await seedCatalog();
+    await signInFreshCustomer(clientAuth);
   });
 
-  it('creates an authoritative server-verified order and ignores client-supplied prices and totals', async () => {
+  it('creates an authoritative server-verified order with App Check and ignores client-supplied prices and totals', async () => {
     const callOrder = httpsCallable<Record<string, unknown>, CreateVerifiedOrderResponse>(
       clientFunctions,
       'createVerifiedOrder'
@@ -254,6 +296,109 @@ describe('createVerifiedOrder Cloud Function v2 Emulator Integration', () => {
       expect(snap.data()?.pricingVerified).toBe(true);
       expect(snap.data()?.totalMinor).toBe(4800);
     });
+  });
+
+  it('rejects requests with missing, invalid, or expired Firebase App Check tokens', async () => {
+    // 1. Missing App Check header
+    const noAppCheckApp = initializeApp(
+      {
+        apiKey: 'demo-api-key',
+        authDomain: `${PROJECT_ID}.firebaseapp.com`,
+        projectId: PROJECT_ID,
+        appId: TEST_APP_ID,
+      },
+      `no-appcheck-${Date.now()}`
+    );
+    const noAppCheckAuth = getAuth(noAppCheckApp);
+    connectAuthEmulator(noAppCheckAuth, `http://${EMULATOR_HOST}:${AUTH_PORT}`, {
+      disableWarnings: true,
+    });
+    const noAppCheckFunctions = getFunctions(noAppCheckApp, 'asia-south1');
+    connectFunctionsEmulator(noAppCheckFunctions, EMULATOR_HOST, FUNCTIONS_PORT);
+
+    // 2. Malformed/invalid App Check token
+    const invalidTokenApp = initializeApp(
+      {
+        apiKey: 'demo-api-key',
+        authDomain: `${PROJECT_ID}.firebaseapp.com`,
+        projectId: PROJECT_ID,
+        appId: TEST_APP_ID,
+      },
+      `invalid-appcheck-${Date.now()}`
+    );
+    initializeAppCheck(invalidTokenApp, {
+      provider: new CustomProvider({
+        getToken: async () => ({
+          token: 'not-a-valid-appcheck-jwt',
+          expireTimeMillis: Date.now() + 3600_000,
+        }),
+      }),
+      isTokenAutoRefreshEnabled: false,
+    });
+    const invalidTokenAuth = getAuth(invalidTokenApp);
+    connectAuthEmulator(invalidTokenAuth, `http://${EMULATOR_HOST}:${AUTH_PORT}`, {
+      disableWarnings: true,
+    });
+    const invalidTokenFunctions = getFunctions(invalidTokenApp, 'asia-south1');
+    connectFunctionsEmulator(invalidTokenFunctions, EMULATOR_HOST, FUNCTIONS_PORT);
+
+    // 3. Expired App Check token
+    const expiredTokenApp = initializeApp(
+      {
+        apiKey: 'demo-api-key',
+        authDomain: `${PROJECT_ID}.firebaseapp.com`,
+        projectId: PROJECT_ID,
+        appId: TEST_APP_ID,
+      },
+      `expired-appcheck-${Date.now()}`
+    );
+    initializeAppCheck(expiredTokenApp, {
+      provider: new CustomProvider({
+        getToken: async () => ({
+          token: createTestAppCheckJwt(TEST_APP_ID, -120),
+          expireTimeMillis: Date.now() + 3600_000,
+        }),
+      }),
+      isTokenAutoRefreshEnabled: false,
+    });
+    const expiredTokenAuth = getAuth(expiredTokenApp);
+    connectAuthEmulator(expiredTokenAuth, `http://${EMULATOR_HOST}:${AUTH_PORT}`, {
+      disableWarnings: true,
+    });
+    const expiredTokenFunctions = getFunctions(expiredTokenApp, 'asia-south1');
+    connectFunctionsEmulator(expiredTokenFunctions, EMULATOR_HOST, FUNCTIONS_PORT);
+
+    try {
+      await Promise.all([
+        signInFreshCustomer(noAppCheckAuth),
+        signInFreshCustomer(invalidTokenAuth),
+        signInFreshCustomer(expiredTokenAuth),
+      ]);
+
+      const payload = {
+        restaurantId: 'rest_a',
+        tableNumber: '01',
+        items: [{ menuItemId: 'item_public', quantity: 1 }],
+      };
+
+      await expect(
+        httpsCallable(noAppCheckFunctions, 'createVerifiedOrder')(payload)
+      ).rejects.toMatchObject({ code: 'functions/unauthenticated' });
+
+      await expect(
+        httpsCallable(invalidTokenFunctions, 'createVerifiedOrder')(payload)
+      ).rejects.toMatchObject({ code: 'functions/unauthenticated' });
+
+      await expect(
+        httpsCallable(expiredTokenFunctions, 'createVerifiedOrder')(payload)
+      ).rejects.toMatchObject({ code: 'functions/unauthenticated' });
+    } finally {
+      await Promise.all([
+        deleteApp(noAppCheckApp),
+        deleteApp(invalidTokenApp),
+        deleteApp(expiredTokenApp),
+      ]);
+    }
   });
 
   it('rejects unpublished, unavailable, cross-tenant, invalid-quantity, suspended-restaurant, and unauthenticated requests', async () => {
@@ -310,5 +455,91 @@ describe('createVerifiedOrder Cloud Function v2 Emulator Integration', () => {
         items: [{ menuItemId: 'item_public', quantity: 1 }],
       })
     ).rejects.toMatchObject({ code: 'functions/unauthenticated' });
+  });
+
+  it('enforces max 5 orders per UID, excludes idempotent retries from limit, and isolates users', async () => {
+    const callOrder = httpsCallable<Record<string, unknown>, CreateVerifiedOrderResponse>(
+      clientFunctions,
+      'createVerifiedOrder'
+    );
+
+    // 4 standard orders + 1 idempotent order (#5) succeed
+    for (let i = 0; i < 4; i += 1) {
+      const res = await callOrder({
+        restaurantId: 'rest_a',
+        tableNumber: '08',
+        items: [{ menuItemId: 'item_public', quantity: 1 }],
+      });
+      expect(res.data.pricingVerified).toBe(true);
+    }
+
+    const fifth = await callOrder({
+      restaurantId: 'rest_a',
+      tableNumber: '08',
+      items: [{ menuItemId: 'item_public', quantity: 2 }],
+      idempotencyKey: 'emu_rate_idem_5',
+    });
+    expect(fifth.data.deduplicated).toBe(false);
+
+    // Duplicate retry of #5 must NOT consume an extra allowance
+    const retryFifth = await callOrder({
+      restaurantId: 'rest_a',
+      tableNumber: '08',
+      items: [{ menuItemId: 'item_public', quantity: 2 }],
+      idempotencyKey: 'emu_rate_idem_5',
+    });
+    expect(retryFifth.data.deduplicated).toBe(true);
+    expect(retryFifth.data.orderId).toBe(fifth.data.orderId);
+
+    // 6th new order for the same UID fails with resource-exhausted
+    await expect(
+      callOrder({
+        restaurantId: 'rest_a',
+        tableNumber: '08',
+        items: [{ menuItemId: 'item_public', quantity: 1 }],
+      })
+    ).rejects.toMatchObject({ code: 'functions/resource-exhausted' });
+
+    // Signing in as a second independent user allows placing orders
+    await signInFreshCustomer(clientAuth);
+    const secondUserOrder = await callOrder({
+      restaurantId: 'rest_a',
+      tableNumber: '09',
+      items: [{ menuItemId: 'item_public', quantity: 1 }],
+    });
+    expect(secondUserOrder.data.pricingVerified).toBe(true);
+  });
+
+  it('prevents concurrent order bursts from bypassing the 5-order rate limit in Firestore Emulator', async () => {
+    const callOrder = httpsCallable<Record<string, unknown>, CreateVerifiedOrderResponse>(
+      clientFunctions,
+      'createVerifiedOrder'
+    );
+
+    const outcomes = await Promise.allSettled(
+      Array.from({ length: 8 }, (_, idx) =>
+        callOrder({
+          restaurantId: 'rest_a',
+          tableNumber: `0${(idx % 9) + 1}`,
+          items: [{ menuItemId: 'item_public', quantity: 1 }],
+        })
+      )
+    );
+
+    const succeeded = outcomes.filter((o) => o.status === 'fulfilled');
+    const failed = outcomes.filter((o) => o.status === 'rejected');
+
+    expect(succeeded).toHaveLength(5);
+    expect(failed).toHaveLength(3);
+    for (const rejection of failed) {
+      expect(rejection.reason).toMatchObject({ code: 'functions/resource-exhausted' });
+    }
+
+    await testEnv.withSecurityRulesDisabled(async (ctx) => {
+      const ordersSnap = await getDocs(
+        collection(ctx.firestore(), 'restaurants/rest_a/orders')
+      );
+      expect(ordersSnap.size).toBe(5);
+    });
   });
 });

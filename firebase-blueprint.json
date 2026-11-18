@@ -187,6 +187,20 @@
       },
       "required": ["id", "restaurantId", "submittedByUid", "subject", "status", "priority", "createdAt", "updatedAt"]
     },
+    "OrderRateLimit": {
+      "title": "OrderRateLimit",
+      "description": "Server-only rolling-window rate limit counter keyed by SHA-256 hash of authenticated customer UID.",
+      "type": "object",
+      "properties": {
+        "uidHash": { "type": "string", "minLength": 64, "maxLength": 64 },
+        "windowMs": { "type": "integer" },
+        "maxOrders": { "type": "integer" },
+        "recentOrderTimestampsMs": { "type": "array" },
+        "expiresAtMs": { "type": "integer" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uidHash", "windowMs", "maxOrders", "recentOrderTimestampsMs", "expiresAtMs", "updatedAt"]
+    },
     "PlatformSettings": {
       "title": "PlatformSettings",
       "description": "Global AUREVO SaaS configuration governed exclusively by Super Admins.",
@@ -249,6 +263,10 @@
     "/platformSettings/{docId}": {
       "schema": { "$ref": "#/entities/PlatformSettings" },
       "description": "Super Admin exclusive platform configuration."
+    },
+    "/orderRateLimits/{uidHash}": {
+      "schema": { "$ref": "#/entities/OrderRateLimit" },
+      "description": "Server-exclusive rolling-window rate-limit records for createVerifiedOrder."
     }
   }
 }

@@ -6,16 +6,33 @@ export type VerifiedOrderErrorCode =
   | 'not-found'
   | 'failed-precondition'
   | 'permission-denied'
-  | 'already-exists';
+  | 'already-exists'
+  | 'resource-exhausted';
 
 export class VerifiedOrderServiceError extends Error {
   readonly code: VerifiedOrderErrorCode;
+  readonly details?: Record<string, unknown>;
 
-  constructor(code: VerifiedOrderErrorCode, message: string) {
+  constructor(
+    code: VerifiedOrderErrorCode,
+    message: string,
+    details?: Record<string, unknown>
+  ) {
     super(message);
     this.name = 'VerifiedOrderServiceError';
     this.code = code;
+    this.details = details;
   }
+}
+
+export interface AppCheckContext {
+  appId?: string | null;
+  exp?: number | null;
+}
+
+export interface VerifiedOrderCallerContext {
+  uid: string | null | undefined;
+  appCheck: AppCheckContext | null | undefined;
 }
 
 export interface CreateVerifiedOrderLineItemInput {
@@ -78,6 +95,13 @@ export interface FirestoreLike {
   runTransaction<T>(updateFunction: (tx: TransactionLike) => Promise<T>): Promise<T>;
 }
 
+export interface ExecuteCreateVerifiedOrderOptions {
+  getNowMs?: () => number;
+}
+
+export const ORDER_RATE_LIMIT_MAX_ORDERS = 5;
+export const ORDER_RATE_LIMIT_WINDOW_MS = 10 * 60 * 1000;
+
 const SAFE_ID_REGEX = /^[a-zA-Z0-9_-]{1,128}$/;
 const TABLE_NUMBER_REGEX = /^[a-zA-Z0-9_-]{1,24}$/;
 const IDEMPOTENCY_KEY_REGEX = /^[a-zA-Z0-9_-]{8,128}$/;
@@ -108,8 +132,50 @@ function isPlainObject(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
-function sha256Hex(value: string): string {
+export function sha256Hex(value: string): string {
   return createHash('sha256').update(value, 'utf8').digest('hex');
+}
+
+export function computeOrderRateLimitDocId(uid: string): string {
+  return sha256Hex(`uid:${uid}`);
+}
+
+function formatRetryWait(retryAfterSeconds: number): string {
+  if (retryAfterSeconds < 60) {
+    return `${retryAfterSeconds} second${retryAfterSeconds === 1 ? '' : 's'}`;
+  }
+  const minutes = Math.ceil(retryAfterSeconds / 60);
+  return `${minutes} minute${minutes === 1 ? '' : 's'}`;
+}
+
+function assertValidCallerContext(
+  caller: VerifiedOrderCallerContext,
+  nowMs: number
+): string {
+  const appId = caller.appCheck?.appId;
+  if (typeof appId !== 'string' || appId.trim().length === 0) {
+    throw new VerifiedOrderServiceError(
+      'unauthenticated',
+      'Valid Firebase App Check attestation is required to submit an order.'
+    );
+  }
+
+  const appCheckExp = caller.appCheck?.exp;
+  if (typeof appCheckExp === 'number' && appCheckExp * 1000 <= nowMs) {
+    throw new VerifiedOrderServiceError(
+      'unauthenticated',
+      'Firebase App Check token has expired. Refresh and try again.'
+    );
+  }
+
+  if (typeof caller.uid !== 'string' || !SAFE_ID_REGEX.test(caller.uid.trim())) {
+    throw new VerifiedOrderServiceError(
+      'unauthenticated',
+      'Customer authentication is required to submit an order.'
+    );
+  }
+
+  return caller.uid.trim();
 }
 
 function validateAndNormalizeInput(rawData: unknown): NormalizedOrderRequest {
@@ -287,30 +353,25 @@ function validateAndNormalizeInput(rawData: unknown): NormalizedOrderRequest {
 }
 
 /**
- * Authoritative server-side order verification and creation inside an atomic Firestore transaction.
- *
- * - Requires an authenticated customer UID.
- * - Verifies active/published restaurant status.
- * - Reads menu items and parent categories directly from Firestore.
- * - Computes line prices, subtotal, tax, and final total exclusively on the server.
- * - Enforces atomic idempotency when `idempotencyKey` is supplied.
+ * Authoritative server-side order verification, App Check validation,
+ * idempotency deduplication, and rolling-window rate limiting inside an
+ * atomic Firestore transaction.
  */
 export async function executeCreateVerifiedOrder(
   db: FirestoreLike,
-  uid: string | null | undefined,
+  caller: VerifiedOrderCallerContext,
   rawData: unknown,
-  createServerTimestamp: () => unknown
+  createServerTimestamp: () => unknown,
+  options?: ExecuteCreateVerifiedOrderOptions
 ): Promise<CreateVerifiedOrderResult> {
-  if (typeof uid !== 'string' || !SAFE_ID_REGEX.test(uid.trim())) {
-    throw new VerifiedOrderServiceError(
-      'unauthenticated',
-      'Customer authentication is required to submit an order.'
-    );
-  }
-  const authenticatedUid = uid.trim();
+  const getNowMs = options?.getNowMs ?? (() => Date.now());
+  const authenticatedUid = assertValidCallerContext(caller, getNowMs());
   const request = validateAndNormalizeInput(rawData);
 
   const restaurantRef = db.doc(`restaurants/${request.restaurantId}`);
+  const uidHash = computeOrderRateLimitDocId(authenticatedUid);
+  const rateLimitRef = db.doc(`orderRateLimits/${uidHash}`);
+
   const uniqueMenuItemIds = Array.from(
     new Set(request.items.map((item) => item.menuItemId))
   );
@@ -331,7 +392,9 @@ export async function executeCreateVerifiedOrder(
     : null;
 
   return db.runTransaction(async (tx) => {
-    // 1. Atomic idempotency check
+    const attemptNowMs = getNowMs();
+
+    // 1. Atomic idempotency check (duplicate retries do NOT consume extra rate-limit allowance)
     if (idemRef) {
       const idemSnap = await tx.get(idemRef);
       if (idemSnap.exists) {
@@ -377,8 +440,12 @@ export async function executeCreateVerifiedOrder(
       }
     }
 
-    // 2. Validate parent restaurant document
-    const restaurantSnap = await tx.get(restaurantRef);
+    // 2. Read parent restaurant and per-UID rate-limit record together before any writes
+    const [restaurantSnap, rateLimitSnap] = await Promise.all([
+      tx.get(restaurantRef),
+      tx.get(rateLimitRef),
+    ]);
+
     if (!restaurantSnap.exists) {
       throw new VerifiedOrderServiceError(
         'not-found',
@@ -559,7 +626,39 @@ export async function executeCreateVerifiedOrder(
       }
     }
 
-    // 5. Compute authoritative line items and totals on the server
+    // 5. Enforce atomic rolling 10-minute rate limit (5 new orders per authenticated UID)
+    const rawStoredTimestamps = rateLimitSnap.exists
+      ? (rateLimitSnap.data()?.recentOrderTimestampsMs as unknown)
+      : [];
+    const windowStartMs = attemptNowMs - ORDER_RATE_LIMIT_WINDOW_MS;
+    const activeTimestamps = Array.isArray(rawStoredTimestamps)
+      ? rawStoredTimestamps
+          .filter(
+            (ts): ts is number =>
+              typeof ts === 'number' &&
+              Number.isFinite(ts) &&
+              ts > windowStartMs &&
+              ts <= attemptNowMs
+          )
+          .sort((a, b) => a - b)
+      : [];
+
+    if (activeTimestamps.length >= ORDER_RATE_LIMIT_MAX_ORDERS) {
+      const oldestBlockingTs =
+        activeTimestamps[activeTimestamps.length - ORDER_RATE_LIMIT_MAX_ORDERS];
+      const retryAfterMs = Math.max(
+        1000,
+        oldestBlockingTs + ORDER_RATE_LIMIT_WINDOW_MS - attemptNowMs
+      );
+      const retryAfterSeconds = Math.ceil(retryAfterMs / 1000);
+      throw new VerifiedOrderServiceError(
+        'resource-exhausted',
+        `Order rate limit exceeded (maximum ${ORDER_RATE_LIMIT_MAX_ORDERS} orders per 10 minutes). Please retry in ${formatRetryWait(retryAfterSeconds)}.`,
+        { retryAfterSeconds }
+      );
+    }
+
+    // 6. Compute authoritative line items and totals on the server
     let subtotalMinor = 0;
     const verifiedItems: VerifiedOrderLineItem[] = request.items.map((reqItem) => {
       const catalogItem = itemById.get(reqItem.menuItemId)!;
@@ -585,7 +684,7 @@ export async function executeCreateVerifiedOrder(
     const taxMinor = 0;
     const totalMinor = subtotalMinor + taxMinor;
 
-    // 6. Generate server order ID and timestamps, then write atomically
+    // 7. Generate server order ID and timestamps, then write order, rate limit, and idempotency lock atomically
     const orderRef = db.collection(`restaurants/${request.restaurantId}/orders`).doc();
     const now = createServerTimestamp();
 
@@ -612,6 +711,14 @@ export async function executeCreateVerifiedOrder(
     };
 
     tx.set(orderRef, orderDocument);
+    tx.set(rateLimitRef, {
+      uidHash,
+      windowMs: ORDER_RATE_LIMIT_WINDOW_MS,
+      maxOrders: ORDER_RATE_LIMIT_MAX_ORDERS,
+      recentOrderTimestampsMs: [...activeTimestamps, attemptNowMs],
+      expiresAtMs: attemptNowMs + ORDER_RATE_LIMIT_WINDOW_MS,
+      updatedAt: now,
+    });
 
     if (idemRef) {
       tx.set(idemRef, {

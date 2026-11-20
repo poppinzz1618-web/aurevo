@@ -1,5 +1,5 @@
 import { useState, type FormEvent } from 'react';
-import { Link } from 'react-router-dom';
+import { Link, useNavigate } from 'react-router-dom';
 import {
   AlertCircle,
   CheckCircle2,
@@ -36,6 +36,7 @@ const ADMIN_GOVERNANCE_AREAS = [
 ];
 
 export function SuperAdminLoginPage() {
+  const navigate = useNavigate();
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
@@ -88,8 +89,9 @@ export function SuperAdminLoginPage() {
     setAuthFeedback({
       tone: 'success',
       title: 'Super Admin Session Verified',
-      detail: 'Server-minted super_admin custom claim confirmed.',
+      detail: 'Server-minted super_admin custom claim confirmed. Opening the governance console…',
     });
+    navigate('/admin/dashboard', { replace: true });
   }
 
   return (

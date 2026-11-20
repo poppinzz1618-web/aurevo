@@ -1,0 +1,115 @@
+name: AUREVO Restaurant Owner Provisioning
+
+on:
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: 'Always run dry-run first; select apply only after reviewing output'
+        required: true
+        default: 'dry-run'
+        type: choice
+        options:
+          - dry-run
+          - apply
+      owner_email:
+        description: 'Existing Firebase Auth owner email (must be verified)'
+        required: true
+        type: string
+      owner_display_name:
+        description: 'Restaurant owner display name'
+        required: true
+        type: string
+      restaurant_id:
+        description: 'Unique Firestore restaurant ID'
+        required: true
+        type: string
+      restaurant_name:
+        description: 'Restaurant legal/display name'
+        required: true
+        type: string
+      public_slug:
+        description: 'Unique lowercase public menu slug'
+        required: true
+        type: string
+      address:
+        description: 'Restaurant address (may be blank)'
+        required: false
+        type: string
+      phone:
+        description: 'Restaurant phone (may be blank)'
+        required: false
+        type: string
+      description:
+        description: 'Restaurant description (may be blank)'
+        required: false
+        type: string
+      confirm_phrase:
+        description: 'Required for apply: aurevo-50fac:<owner-email>:<restaurant-id>:<slug>'
+        required: false
+        type: string
+
+permissions:
+  contents: read
+  id-token: write
+
+concurrency:
+  group: aurevo-owner-provisioning
+  cancel-in-progress: false
+
+jobs:
+  provision-owner:
+    if: github.event_name == 'workflow_dispatch' && github.repository == 'poppinzz1618-web/aurevo' && github.ref == 'refs/heads/feature/owner-provisioning-workflow'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout approved feature branch
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - name: Setup Node.js 22
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: '22.23.5'
+          cache: npm
+          cache-dependency-path: functions/package-lock.json
+      - name: Validate secrets and workflow inputs
+        env:
+          GCP_WORKLOAD_IDENTITY_PROVIDER: ${{ secrets.GCP_WORKLOAD_IDENTITY_PROVIDER }}
+          GCP_SERVICE_ACCOUNT: ${{ secrets.GCP_SERVICE_ACCOUNT }}
+          MODE: ${{ inputs.mode }}
+          OWNER_EMAIL: ${{ inputs.owner_email }}
+          RESTAURANT_ID: ${{ inputs.restaurant_id }}
+          PUBLIC_SLUG: ${{ inputs.public_slug }}
+          CONFIRM_PHRASE: ${{ inputs.confirm_phrase }}
+        run: |
+          test -n "${GCP_WORKLOAD_IDENTITY_PROVIDER:-}" || { echo "::error::Missing GCP_WORKLOAD_IDENTITY_PROVIDER"; exit 1; }
+          test "${GCP_SERVICE_ACCOUNT:-}" = "aurevo-hosting-deployer@aurevo-50fac.iam.gserviceaccount.com" || { echo "::error::GCP_SERVICE_ACCOUNT does not match allowlist"; exit 1; }
+          test -n "${OWNER_EMAIL:-}" && test -n "${RESTAURANT_ID:-}" && test -n "${PUBLIC_SLUG:-}" || { echo "::error::Required owner/tenant inputs missing"; exit 1; }
+          if [ "$MODE" = "apply" ]; then
+            EXPECTED="aurevo-50fac:${OWNER_EMAIL,,}:${RESTAURANT_ID}:${PUBLIC_SLUG,,}"
+            test "$CONFIRM_PHRASE" = "$EXPECTED" || { echo "::error::Exact apply confirmation phrase mismatch"; exit 1; }
+          elif [ "$MODE" != "dry-run" ]; then
+            echo "::error::Unsupported mode"; exit 1
+          fi
+      - name: Install Admin SDK dependencies
+        working-directory: functions
+        run: npm ci
+      - name: Authenticate with Google Cloud using OIDC
+        uses: google-github-actions/auth@c200f3691d83b41bf9bbd8638997a462592937ed # v2.1.13
+        with:
+          workload_identity_provider: ${{ secrets.GCP_WORKLOAD_IDENTITY_PROVIDER }}
+          service_account: ${{ secrets.GCP_SERVICE_ACCOUNT }}
+          cleanup_credentials: true
+      - name: Provision owner and tenant (read-only dry-run or confirmed apply)
+        env:
+          GOOGLE_CLOUD_PROJECT: aurevo-50fac
+          GCP_SERVICE_ACCOUNT: ${{ secrets.GCP_SERVICE_ACCOUNT }}
+        run: |
+          node functions/scripts/provision-restaurant-owner.mjs \
+            --mode="${{ inputs.mode }}" \
+            --email="${{ inputs.owner_email }}" \
+            --display-name="${{ inputs.owner_display_name }}" \
+            --restaurant-id="${{ inputs.restaurant_id }}" \
+            --restaurant-name="${{ inputs.restaurant_name }}" \
+            --slug="${{ inputs.public_slug }}" \
+            --address="${{ inputs.address }}" \
+            --phone="${{ inputs.phone }}" \
+            --description="${{ inputs.description }}" \
+            --confirm="${{ inputs.confirm_phrase }}"

@@ -1,148 +1,168 @@
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useState, type FormEvent } from 'react';
 import { useNavigate } from 'react-router-dom';
 import {
-  Activity, Building2, CreditCard, LifeBuoy, LogOut, Settings2,
-  ShieldCheck, Store, Users, UtensilsCrossed, Wallet,
+  Activity, Building2, CreditCard, LifeBuoy, LogOut, RefreshCw, Settings2,
+  ShieldCheck, Store, Users, Wallet, Plus, CheckCircle2, AlertCircle,
 } from 'lucide-react';
 import { AurevoLogo } from '../components/brand/AurevoLogo';
 import { signOutSession, subscribeToAuthSession, type AuthSession } from '../lib/firebase';
+import {
+  createRestaurantTenant, loadSuperAdminWorkspace, savePlatformSettings,
+  saveRestaurantSubscription, setRestaurantMenuPublished, setRestaurantStatus,
+  updateSupportTicket, type AdminWorkspaceData, type AdminRestaurant,
+} from '../lib/firebase/superAdmin';
+import type { PlatformSettings, RestaurantProfile, SupportTicket } from '../lib/firebase/types';
 
-const modules = [
-  { title: 'Restaurant Directory', detail: 'Review restaurant tenants, assign URL slugs, and manage account status.', icon: Store, status: 'Foundation ready' },
-  { title: 'Restaurant Approvals', detail: 'Review onboarding submissions and approve eligible restaurant accounts.', icon: Building2, status: 'Awaiting tenant workflow' },
-  { title: 'Subscriptions & Plans', detail: 'Configure Starter, Growth, and Enterprise plan entitlements.', icon: CreditCard, status: 'Awaiting billing setup' },
-  { title: 'Platform Analytics', detail: 'Monitor platform adoption, subscriptions, and revenue performance.', icon: Activity, status: 'Awaiting live data' },
-  { title: 'Support Queue', detail: 'Review restaurant support requests and operational escalations.', icon: LifeBuoy, status: 'Awaiting ticket workflow' },
-  { title: 'Global Settings', detail: 'Manage platform-wide defaults, policies, and configuration.', icon: Settings2, status: 'Foundation ready' },
+type Section = 'overview' | 'restaurants' | 'subscriptions' | 'support' | 'settings';
+const nav: Array<{ id: Section; label: string; icon: typeof Activity }> = [
+  { id: 'overview', label: 'Overview', icon: Activity },
+  { id: 'restaurants', label: 'Restaurants', icon: Store },
+  { id: 'subscriptions', label: 'Subscriptions', icon: CreditCard },
+  { id: 'support', label: 'Support', icon: LifeBuoy },
+  { id: 'settings', label: 'Global Settings', icon: Settings2 },
 ];
+const blankSettings: Omit<PlatformSettings, 'id' | 'updatedAt'> = {
+  allowSelfServiceOnboarding: false, requireManualRestaurantApproval: true,
+  defaultCurrency: 'INR', supportEmail: 'support@aurevo.com',
+};
+const card = 'rounded-xl border border-[#E2E8F0] bg-white p-5 shadow-sm';
+const input = 'mt-1 w-full rounded-lg border border-[#D7E0E8] bg-white px-3 py-2.5 text-sm text-[#071D35] outline-none focus:border-[#00A58C] focus:ring-2 focus:ring-[#00A58C]/10';
+const primary = 'inline-flex items-center justify-center gap-2 rounded-lg bg-[#071D35] px-4 py-2.5 text-sm font-semibold text-white hover:bg-[#12395B] disabled:opacity-50';
+const secondary = 'inline-flex items-center justify-center gap-2 rounded-lg border border-[#D7E0E8] px-3 py-2 text-sm font-medium text-[#071D35] hover:bg-[#F5F8FA] disabled:opacity-50';
 
 export function SuperAdminDashboardPage() {
   const navigate = useNavigate();
   const [session, setSession] = useState<AuthSession | null>(null);
   const [checking, setChecking] = useState(true);
+  const [section, setSection] = useState<Section>('overview');
+  const [data, setData] = useState<AdminWorkspaceData | null>(null);
+  const [loading, setLoading] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const [feedback, setFeedback] = useState<{ ok: boolean; message: string } | null>(null);
+  const [restaurantForm, setRestaurantForm] = useState({ id: '', slug: '', name: '', ownerUid: '', address: '', phone: '', description: '' });
+  const [settings, setSettings] = useState(blankSettings);
+  const [subscriptionForm, setSubscriptionForm] = useState({ restaurantId: '', planId: 'starter' as 'starter' | 'growth' | 'enterprise', status: 'trialing' as 'trialing' | 'active' | 'past_due' | 'cancelled', price: '0' });
 
-  useEffect(() => {
-    return subscribeToAuthSession((nextSession) => {
-      if (!nextSession || nextSession.role !== 'super_admin') {
-        setSession(null);
-        setChecking(false);
-        navigate('/admin/login', { replace: true });
-        return;
-      }
-      setSession(nextSession);
-      setChecking(false);
-    });
-  }, [navigate]);
+  const refresh = useCallback(async () => {
+    setLoading(true);
+    try {
+      const result = await loadSuperAdminWorkspace();
+      setData(result);
+      if (result.settings) setSettings({
+        allowSelfServiceOnboarding: result.settings.allowSelfServiceOnboarding,
+        requireManualRestaurantApproval: result.settings.requireManualRestaurantApproval,
+        defaultCurrency: result.settings.defaultCurrency,
+        supportEmail: result.settings.supportEmail,
+      });
+      setFeedback(null);
+    } catch (error) {
+      setFeedback({ ok: false, message: error instanceof Error ? error.message : 'Unable to load Firestore data.' });
+    } finally { setLoading(false); }
+  }, []);
+
+  useEffect(() => subscribeToAuthSession((next) => {
+    if (!next || next.role !== 'super_admin') {
+      setSession(null); setChecking(false); navigate('/admin/login', { replace: true }); return;
+    }
+    setSession(next); setChecking(false);
+  }), [navigate]);
+
+  useEffect(() => { if (session) void refresh(); }, [session, refresh]);
+
+  async function runAction(action: () => Promise<void>, success: string) {
+    setSaving(true); setFeedback(null);
+    try { await action(); await refresh(); setFeedback({ ok: true, message: success }); }
+    catch (error) { setFeedback({ ok: false, message: error instanceof Error ? error.message : 'Operation failed.' }); }
+    finally { setSaving(false); }
+  }
+
+  async function handleCreateRestaurant(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    await runAction(async () => {
+      await createRestaurantTenant(restaurantForm);
+      setRestaurantForm({ id: '', slug: '', name: '', ownerUid: '', address: '', phone: '', description: '' });
+    }, 'Restaurant tenant created in pending approval state.');
+  }
+
+  async function handleSettings(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    await runAction(() => savePlatformSettings(settings), 'Global platform settings saved.');
+  }
+
+  async function handleSubscription(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    await runAction(() => saveRestaurantSubscription({
+      restaurantId: subscriptionForm.restaurantId, planId: subscriptionForm.planId,
+      status: subscriptionForm.status, monthlyPriceMinor: Math.round(Number(subscriptionForm.price) * 100),
+    }), 'Subscription record saved.');
+  }
 
   async function handleSignOut() {
-    await signOutSession();
-    navigate('/admin/login', { replace: true });
+    await signOutSession(); navigate('/admin/login', { replace: true });
   }
 
-  if (checking || !session) {
-    return (
-      <section className="min-h-[65vh] bg-[#F5F8FA] px-5 py-16">
-        <div className="mx-auto max-w-3xl rounded-2xl border border-[#E2E8F0] bg-white p-8 text-center">
-          <ShieldCheck className="mx-auto h-8 w-8 text-[#007E6B]" />
-          <h1 className="mt-4 text-xl font-semibold text-[#071D35]">Verifying administrator access</h1>
-          <p className="mt-2 text-sm text-[#617488]">Checking the Firebase session and server-assigned role.</p>
-        </div>
-      </section>
-    );
-  }
+  if (checking || !session) return <section className="min-h-[65vh] bg-[#F5F8FA] px-5 py-16"><div className={card + ' mx-auto max-w-3xl text-center'}><ShieldCheck className="mx-auto h-8 w-8 text-[#007E6B]" /><h1 className="mt-4 text-xl font-semibold text-[#071D35]">Verifying administrator access</h1><p className="mt-2 text-sm text-[#617488]">Checking the Firebase session and server-assigned role.</p></div></section>;
+
+  const restaurants = data?.restaurants ?? [];
+  const subscriptions = data?.subscriptions ?? [];
+  const tickets = data?.tickets ?? [];
+  const active = restaurants.filter((r) => r.status === 'active').length;
+  const pending = restaurants.filter((r) => r.status === 'pending_approval').length;
+  const monthlyRevenue = subscriptions.filter((s) => s.status === 'active').reduce((sum, s) => sum + s.monthlyPriceMinor, 0) / 100;
+
+  const heading: Record<Section, string> = {
+    overview: 'Platform Overview', restaurants: 'Restaurant Directory',
+    subscriptions: 'Subscriptions & Plans', support: 'Support Queue', settings: 'Global Settings',
+  };
 
   return (
     <section className="min-h-screen bg-[#F5F8FA]">
       <div className="mx-auto max-w-[1440px] px-4 py-6 sm:px-8 lg:py-10">
         <header className="flex flex-wrap items-center justify-between gap-4 rounded-2xl border border-[#E2E8F0] bg-white p-5 shadow-sm">
-          <div className="flex items-center gap-4">
-            <AurevoLogo variant="full" size="sm" />
-            <div className="hidden border-l border-[#E2E8F0] pl-4 sm:block">
-              <p className="text-xs font-semibold uppercase tracking-[0.16em] text-[#007E6B]">Central Control Plane</p>
-              <p className="text-sm font-semibold text-[#071D35]">Super Admin Console</p>
-            </div>
-          </div>
-          <div className="flex items-center gap-3">
-            <div className="hidden text-right sm:block">
-              <p className="text-sm font-semibold text-[#071D35]">{session.email ?? 'Administrator'}</p>
-              <p className="text-xs text-[#007E6B]">Verified Super Admin</p>
-            </div>
-            <button onClick={handleSignOut} className="inline-flex items-center gap-2 rounded-lg border border-[#D7E0E8] px-3 py-2 text-sm font-semibold text-[#071D35] hover:bg-[#F5F8FA]">
-              <LogOut className="h-4 w-4" /> Sign out
-            </button>
-          </div>
+          <div className="flex items-center gap-4"><AurevoLogo variant="full" size="sm" /><div className="hidden border-l border-[#E2E8F0] pl-4 sm:block"><p className="text-xs font-semibold uppercase tracking-[0.16em] text-[#007E6B]">Central Control Plane</p><p className="text-sm font-semibold text-[#071D35]">Super Admin Console</p></div></div>
+          <div className="flex items-center gap-3"><div className="hidden text-right sm:block"><p className="text-sm font-semibold text-[#071D35]">{session.email ?? 'Administrator'}</p><p className="text-xs text-[#007E6B]">Verified Super Admin</p></div><button onClick={() => void refresh()} className={secondary} disabled={loading}><RefreshCw className={'h-4 w-4 ' + (loading ? 'animate-spin' : '')}/> Refresh</button><button onClick={handleSignOut} className={secondary}><LogOut className="h-4 w-4"/> Sign out</button></div>
         </header>
 
-        <div className="mt-8 grid gap-6 lg:grid-cols-[250px_minmax(0,1fr)]">
-          <aside className="h-fit rounded-2xl bg-[#071D35] p-5 text-white">
-            <p className="text-xs font-semibold uppercase tracking-[0.18em] text-[#71D9C7]">Navigation</p>
-            <nav className="mt-4 space-y-1">
-              <a href="#overview" className="flex items-center gap-3 rounded-lg bg-white/10 px-3 py-3 text-sm font-medium"><Activity className="h-4 w-4" /> Overview</a>
-              <a href="#restaurants" className="flex items-center gap-3 rounded-lg px-3 py-3 text-sm text-white/80 hover:bg-white/10"><UtensilsCrossed className="h-4 w-4" /> Restaurants</a>
-              <a href="#subscriptions" className="flex items-center gap-3 rounded-lg px-3 py-3 text-sm text-white/80 hover:bg-white/10"><Wallet className="h-4 w-4" /> Subscriptions</a>
-              <a href="#support" className="flex items-center gap-3 rounded-lg px-3 py-3 text-sm text-white/80 hover:bg-white/10"><LifeBuoy className="h-4 w-4" /> Support</a>
-              <a href="#settings" className="flex items-center gap-3 rounded-lg px-3 py-3 text-sm text-white/80 hover:bg-white/10"><Settings2 className="h-4 w-4" /> Settings</a>
-            </nav>
-            <div className="mt-8 rounded-xl border border-white/15 bg-white/5 p-4">
-              <ShieldCheck className="h-5 w-5 text-[#71D9C7]" />
-              <p className="mt-2 text-sm font-semibold">Access secured</p>
-              <p className="mt-1 text-xs leading-relaxed text-white/65">Role is verified from the Firebase ID token. Client-side profile data is not used for authorization.</p>
-            </div>
-          </aside>
+        <div className="mt-6 grid gap-6 lg:grid-cols-[230px_minmax(0,1fr)]">
+          <aside className="h-fit rounded-2xl bg-[#071D35] p-4 text-white"><p className="px-3 text-xs font-semibold uppercase tracking-[0.18em] text-[#71D9C7]">Navigation</p><nav className="mt-3 space-y-1">{nav.map((item) => <button key={item.id} onClick={() => { setSection(item.id); setFeedback(null); }} className={'flex w-full items-center gap-3 rounded-lg px-3 py-3 text-left text-sm ' + (section === item.id ? 'bg-white/15 text-white' : 'text-white/75 hover:bg-white/10')}><item.icon className="h-4 w-4"/>{item.label}</button>)}</nav><div className="mt-6 rounded-xl border border-white/15 bg-white/5 p-4"><ShieldCheck className="h-5 w-5 text-[#71D9C7]"/><p className="mt-2 text-sm font-semibold">Access secured</p><p className="mt-1 text-xs leading-relaxed text-white/65">Authorization is enforced by Firebase custom claims and Firestore rules.</p></div></aside>
 
-          <main id="overview" className="min-w-0">
-            <div className="flex flex-wrap items-end justify-between gap-3">
-              <div>
-                <p className="text-xs font-semibold uppercase tracking-[0.16em] text-[#007E6B]">Platform governance</p>
-                <h1 className="mt-1 text-2xl font-bold tracking-tight text-[#071D35] sm:text-3xl">Welcome to AUREVO</h1>
-                <p className="mt-2 text-sm text-[#617488]">Your central workspace for restaurant technology operations.</p>
+          <main className="min-w-0">
+            <div className="mb-5 flex flex-wrap items-end justify-between gap-3"><div><p className="text-xs font-semibold uppercase tracking-[0.16em] text-[#007E6B]">Platform governance</p><h1 className="mt-1 text-2xl font-bold tracking-tight text-[#071D35] sm:text-3xl">{heading[section]}</h1><p className="mt-2 text-sm text-[#617488]">Manage AUREVO restaurant technology operations.</p></div><span className="rounded-full border border-[#A7E5D8] bg-[#EAFBF6] px-3 py-2 text-xs font-semibold text-[#007E6B]">Secure session active</span></div>
+            {feedback && <div role="status" className={'mb-5 flex items-start gap-2 rounded-xl border p-4 text-sm ' + (feedback.ok ? 'border-[#A7E5D8] bg-[#EAFBF6] text-[#075E50]' : 'border-red-200 bg-red-50 text-red-800')}>{feedback.ok ? <CheckCircle2 className="h-4 w-4 shrink-0"/> : <AlertCircle className="h-4 w-4 shrink-0"/>}{feedback.message}</div>}
+            {loading && !data && <div className={card}>Loading live Firestore workspace…</div>}
+
+            {section === 'overview' && <div>
+              <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
+                {[{label:'Restaurant tenants',value:restaurants.length,icon:Store,note:'Registered tenant records'},{label:'Active restaurants',value:active,icon:Building2,note:'Approved and active'},{label:'Pending approvals',value:pending,icon:Users,note:'Require admin review'},{label:'Monthly recurring revenue',value:'₹'+monthlyRevenue.toLocaleString('en-IN'),icon:Wallet,note:'Active subscription records'}].map((item) => <article key={item.label} className={card}><div className="flex items-center justify-between"><p className="text-sm font-medium text-[#617488]">{item.label}</p><item.icon className="h-5 w-5 text-[#007E6B]"/></div><p className="mt-4 text-3xl font-bold text-[#071D35]">{item.value}</p><p className="mt-1 text-xs text-[#8A9AAA]">{item.note}</p></article>)}
               </div>
-              <span className="inline-flex items-center gap-2 rounded-full border border-[#A7E5D8] bg-[#EAFBF6] px-3 py-2 text-xs font-semibold text-[#007E6B]"><span className="h-2 w-2 rounded-full bg-[#00A58C]" /> Secure session active</span>
-            </div>
+              <div className="mt-6 grid gap-4 md:grid-cols-2"><article className={card}><h2 className="font-semibold text-[#071D35]">Recent restaurants</h2>{restaurants.slice(0,5).map((r)=><div key={r.id} className="flex items-center justify-between gap-3 border-b border-[#EEF2F5] py-3 last:border-0"><div><p className="text-sm font-medium text-[#071D35]">{r.name}</p><p className="text-xs text-[#7B8B99]">/{r.slug}</p></div><StatusPill status={r.status}/></div>)}{restaurants.length===0&&<p className="mt-3 text-sm text-[#7B8B99]">No restaurant tenants found yet.</p>}</article><article className={card}><h2 className="font-semibold text-[#071D35]">Operational snapshot</h2><div className="mt-3 space-y-3 text-sm text-[#526579]"><p>Subscriptions: <strong>{subscriptions.length}</strong></p><p>Open support tickets: <strong>{tickets.filter(t=>t.status!=='resolved').length}</strong></p><p>Configured global settings: <strong>{data?.settings?'Yes':'Not yet'}</strong></p></div><button className={primary+' mt-5'} onClick={()=>setSection('restaurants')}>Manage restaurants</button></article></div>
+            </div>}
 
-            <div className="mt-7 grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
-              {[
-                { label: 'Restaurant tenants', value: '—', note: 'Live directory not connected', icon: Store },
-                { label: 'Pending approvals', value: '—', note: 'Approval workflow not connected', icon: Users },
-                { label: 'Active subscriptions', value: '—', note: 'Billing data not connected', icon: CreditCard },
-                { label: 'Platform revenue', value: '—', note: 'Analytics data not connected', icon: Wallet },
-              ].map((item) => (
-                <article key={item.label} className="rounded-xl border border-[#E2E8F0] bg-white p-5 shadow-sm">
-                  <div className="flex items-center justify-between">
-                    <p className="text-sm font-medium text-[#617488]">{item.label}</p>
-                    <item.icon className="h-5 w-5 text-[#007E6B]" />
-                  </div>
-                  <p className="mt-4 text-3xl font-bold text-[#071D35]">{item.value}</p>
-                  <p className="mt-1 text-xs text-[#8A9AAA]">{item.note}</p>
-                </article>
-              ))}
-            </div>
+            {section === 'restaurants' && <div className="space-y-5">
+              <form onSubmit={handleCreateRestaurant} className={card}><div className="mb-4 flex items-center gap-2"><Plus className="h-5 w-5 text-[#007E6B]"/><h2 className="font-semibold text-[#071D35]">Register restaurant tenant</h2></div><div className="grid gap-3 sm:grid-cols-2"><Field label="Restaurant name" value={restaurantForm.name} onChange={v=>setRestaurantForm(p=>({...p,name:v}))} required/><Field label="Restaurant ID (unique)" value={restaurantForm.id} onChange={v=>setRestaurantForm(p=>({...p,id:v}))} required/><Field label="Public URL slug" value={restaurantForm.slug} onChange={v=>setRestaurantForm(p=>({...p,slug:v}))} required/><Field label="Existing Firebase Owner UID" value={restaurantForm.ownerUid} onChange={v=>setRestaurantForm(p=>({...p,ownerUid:v}))} required/><Field label="Phone" value={restaurantForm.phone} onChange={v=>setRestaurantForm(p=>({...p,phone:v}))}/><Field label="Address" value={restaurantForm.address} onChange={v=>setRestaurantForm(p=>({...p,address:v}))}/></div><label className="mt-3 block text-xs font-semibold text-[#526579]">Description<textarea className={input} rows={2} value={restaurantForm.description} onChange={e=>setRestaurantForm(p=>({...p,description:e.target.value}))}/></label><p className="my-3 text-xs leading-relaxed text-[#8A6A28]">New tenants are created as Pending Approval with menu publication off. This form requires an existing Firebase Auth UID; owner account creation and server-side role assignment must be handled by a trusted Admin SDK workflow.</p><button className={primary} disabled={saving}>{saving?'Saving…':'Create pending tenant'}</button></form>
+              <div className={card}><h2 className="mb-3 font-semibold text-[#071D35]">Restaurant directory ({restaurants.length})</h2><div className="overflow-x-auto"><table className="w-full min-w-[760px] text-left text-sm"><thead><tr className="border-b border-[#E2E8F0] text-xs text-[#718294]"><th className="p-3">Restaurant</th><th className="p-3">Owner UID</th><th className="p-3">Status</th><th className="p-3">Menu</th><th className="p-3">Actions</th></tr></thead><tbody>{restaurants.map(r=><tr key={r.id} className="border-b border-[#EEF2F5]"><td className="p-3"><strong className="text-[#071D35]">{r.name}</strong><p className="text-xs text-[#7B8B99]">/{r.slug} · {r.id}</p></td><td className="p-3 font-mono text-xs">{r.ownerUid}</td><td className="p-3"><StatusPill status={r.status}/></td><td className="p-3">{r.menuPublished?'Published':'Hidden'}</td><td className="p-3"><div className="flex flex-wrap gap-2">{r.status!=='active'&&<button className={secondary} disabled={saving} onClick={()=>void runAction(()=>setRestaurantStatus(r,'active'),'Restaurant approved and activated.')}>Approve</button>}{r.status!=='suspended'&&<button className={secondary} disabled={saving} onClick={()=>void runAction(()=>setRestaurantStatus(r,'suspended'),'Restaurant suspended.')}>Suspend</button>}{r.status==='suspended'&&<button className={secondary} disabled={saving} onClick={()=>void runAction(()=>setRestaurantStatus(r,'pending_approval'),'Restaurant returned to pending review.')}>Reopen</button>}<button className={secondary} disabled={saving||r.status!=='active'} onClick={()=>void runAction(()=>setRestaurantMenuPublished(r,!r.menuPublished),r.menuPublished?'Menu unpublished.':'Menu published.')}>{r.menuPublished?'Unpublish':'Publish menu'}</button></div></td></tr>)}</tbody></table></div>{restaurants.length===0&&<p className="py-6 text-sm text-[#7B8B99]">No tenant records yet. Create the first pending tenant above.</p>}</div>
+            </div>}
 
-            <div className="mt-9 flex items-center justify-between gap-3">
-              <div>
-                <h2 className="text-lg font-bold text-[#071D35]">Platform modules</h2>
-                <p className="mt-1 text-sm text-[#617488]">Core governance areas and their current integration state.</p>
-              </div>
-              <span className="hidden rounded-lg bg-white px-3 py-2 text-xs text-[#617488] sm:inline-flex">Milestone 1 · Admin foundation</span>
-            </div>
-            <div className="mt-4 grid gap-4 md:grid-cols-2 xl:grid-cols-3">
-              {modules.map((module) => (
-                <article id={module.title === 'Restaurant Directory' ? 'restaurants' : module.title === 'Subscriptions & Plans' ? 'subscriptions' : module.title === 'Support Queue' ? 'support' : module.title === 'Global Settings' ? 'settings' : undefined} key={module.title} className="rounded-xl border border-[#E2E8F0] bg-white p-5 shadow-sm">
-                  <div className="flex h-10 w-10 items-center justify-center rounded-lg bg-[#EAFBF6] text-[#007E6B]"><module.icon className="h-5 w-5" /></div>
-                  <h3 className="mt-4 font-semibold text-[#071D35]">{module.title}</h3>
-                  <p className="mt-2 min-h-12 text-sm leading-relaxed text-[#617488]">{module.detail}</p>
-                  <div className="mt-4 border-t border-[#EEF2F5] pt-3">
-                    <span className="text-xs font-semibold text-[#007E6B]">{module.status}</span>
-                  </div>
-                </article>
-              ))}
-            </div>
-            <p className="mt-6 rounded-xl border border-[#D8E5ED] bg-white p-4 text-xs leading-relaxed text-[#617488]">
-              Data integrity note: metrics are intentionally shown as unavailable until their Firestore collections and workflows are connected. No sample tenant counts or revenue figures are fabricated.
-            </p>
+            {section === 'subscriptions' && <div className="space-y-5"><form onSubmit={handleSubscription} className={card}><h2 className="mb-4 font-semibold text-[#071D35]">Assign or update subscription</h2><div className="grid gap-3 sm:grid-cols-2"><label className="text-xs font-semibold text-[#526579]">Restaurant<select className={input} required value={subscriptionForm.restaurantId} onChange={e=>setSubscriptionForm(p=>({...p,restaurantId:e.target.value}))}><option value="">Select restaurant</option>{restaurants.map(r=><option key={r.id} value={r.id}>{r.name}</option>)}</select></label><label className="text-xs font-semibold text-[#526579]">Plan<select className={input} value={subscriptionForm.planId} onChange={e=>setSubscriptionForm(p=>({...p,planId:e.target.value as typeof p.planId}))}><option value="starter">Starter</option><option value="growth">Growth</option><option value="enterprise">Enterprise</option></select></label><label className="text-xs font-semibold text-[#526579]">Status<select className={input} value={subscriptionForm.status} onChange={e=>setSubscriptionForm(p=>({...p,status:e.target.value as typeof p.status}))}><option value="trialing">Trialing</option><option value="active">Active</option><option value="past_due">Past due</option><option value="cancelled">Cancelled</option></select></label><Field label="Monthly price (INR)" value={subscriptionForm.price} onChange={v=>setSubscriptionForm(p=>({...p,price:v}))} required type="number"/></div><button className={primary+' mt-4'} disabled={saving||restaurants.length===0}>Save subscription</button></form><div className={card}><h2 className="mb-3 font-semibold text-[#071D35]">Current subscriptions</h2>{subscriptions.map(s=><div key={s.restaurantId} className="flex flex-wrap items-center justify-between gap-3 border-b border-[#EEF2F5] py-3"><div><p className="text-sm font-semibold text-[#071D35]">{restaurants.find(r=>r.id===s.restaurantId)?.name??s.restaurantId}</p><p className="text-xs text-[#718294]">{s.planId} · {s.status}</p></div><strong className="text-sm text-[#071D35]">₹{(s.monthlyPriceMinor/100).toLocaleString('en-IN')}/mo</strong></div>)}{subscriptions.length===0&&<p className="text-sm text-[#7B8B99]">No subscription records yet.</p>}</div></div>}
+
+            {section === 'support' && <div className={card}><h2 className="mb-3 font-semibold text-[#071D35]">Support tickets ({tickets.length})</h2>{tickets.map(t=><TicketRow key={t.id} ticket={t} saving={saving} onSave={(status,priority)=>void runAction(()=>updateSupportTicket(t.id,status,priority),'Support ticket updated.')}/ >)}{tickets.length===0&&<p className="text-sm text-[#7B8B99]">No support tickets found.</p>}</div>}
+
+            {section === 'settings' && <form onSubmit={handleSettings} className={card}><h2 className="mb-4 font-semibold text-[#071D35]">Platform-wide defaults</h2><label className="mb-4 flex items-center gap-3 text-sm text-[#34495E]"><input type="checkbox" checked={settings.allowSelfServiceOnboarding} onChange={e=>setSettings(p=>({...p,allowSelfServiceOnboarding:e.target.checked}))}/> Allow self-service restaurant onboarding</label><label className="mb-4 flex items-center gap-3 text-sm text-[#34495E]"><input type="checkbox" checked={settings.requireManualRestaurantApproval} onChange={e=>setSettings(p=>({...p,requireManualRestaurantApproval:e.target.checked}))}/> Require manual restaurant approval</label><div className="grid gap-3 sm:grid-cols-2"><label className="text-xs font-semibold text-[#526579]">Default currency<select className={input} value={settings.defaultCurrency} onChange={e=>setSettings(p=>({...p,defaultCurrency:e.target.value}))}><option value="INR">INR — Indian Rupee</option><option value="USD">USD — US Dollar</option><option value="AED">AED — UAE Dirham</option></select></label><Field label="Support email" type="email" value={settings.supportEmail} onChange={v=>setSettings(p=>({...p,supportEmail:v}))} required/></div><button className={primary+' mt-5'} disabled={saving}>{saving?'Saving…':'Save global settings'}</button></form>}
           </main>
         </div>
       </div>
     </section>
   );
+}
+
+function Field({label,value,onChange,required=false,type='text'}:{label:string;value:string;onChange:(value:string)=>void;required?:boolean;type?:string}) {
+  return <label className="block text-xs font-semibold text-[#526579]">{label}<input className={input} type={type} value={value} required={required} onChange={e=>onChange(e.target.value)}/></label>;
+}
+function StatusPill({status}:{status:RestaurantProfile['status']}) {
+  const cls=status==='active'?'bg-emerald-50 text-emerald-700':status==='suspended'?'bg-red-50 text-red-700':'bg-amber-50 text-amber-700';
+  return <span className={'rounded-full px-2.5 py-1 text-xs font-semibold '+cls}>{status.replace('_',' ')}</span>;
+}
+function TicketRow({ticket,saving,onSave}:{ticket:SupportTicket;saving:boolean;onSave:(status:SupportTicket['status'],priority:SupportTicket['priority'])=>void}) {
+  const [status,setStatus]=useState(ticket.status); const [priority,setPriority]=useState(ticket.priority);
+  return <div className="grid gap-3 border-b border-[#EEF2F5] py-4 sm:grid-cols-[1fr_150px_130px_auto] sm:items-center"><div><p className="text-sm font-semibold text-[#071D35]">{ticket.subject}</p><p className="text-xs text-[#718294]">Restaurant: {ticket.restaurantId} · Ticket: {ticket.id}</p></div><select className={input+' mt-0'} value={status} onChange={e=>setStatus(e.target.value as typeof status)}><option value="open">Open</option><option value="in_progress">In progress</option><option value="resolved">Resolved</option></select><select className={input+' mt-0'} value={priority} onChange={e=>setPriority(e.target.value as typeof priority)}><option value="normal">Normal</option><option value="high">High</option><option value="urgent">Urgent</option></select><button className={secondary} disabled={saving} onClick={()=>onSave(status,priority)}>Update</button></div>;
 }

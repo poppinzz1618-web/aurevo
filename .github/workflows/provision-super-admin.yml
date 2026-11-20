@@ -1,0 +1,112 @@
+name: One-time AUREVO Super Admin Provisioning
+
+on:
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: 'Execution mode (dry-run always runs first; select apply only after reviewing dry-run output)'
+        required: true
+        default: 'dry-run'
+        type: choice
+        options:
+          - dry-run
+          - apply
+      confirm_phrase:
+        description: 'Required ONLY when mode is apply (enter exact <project-id>:<admin-email> confirmation phrase)'
+        required: false
+        default: ''
+        type: string
+
+permissions:
+  contents: read
+  id-token: write
+
+concurrency:
+  group: aurevo-super-admin-provision-aurevo-50fac
+  cancel-in-progress: false
+
+jobs:
+  provision-super-admin:
+    name: Provision Super Admin (aurevo-50fac)
+    if: >-
+      github.event_name == 'workflow_dispatch' &&
+      github.repository == 'poppinzz1618-web/aurevo' &&
+      github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+
+      - name: Setup Node.js 22.23.5
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: '22.23.5'
+          cache: 'npm'
+          cache-dependency-path: functions/package-lock.json
+
+      - name: Validate workflow context, WIF secrets, and inputs
+        env:
+          GCP_WORKLOAD_IDENTITY_PROVIDER: ${{ secrets.GCP_WORKLOAD_IDENTITY_PROVIDER }}
+          GCP_SERVICE_ACCOUNT: ${{ secrets.GCP_SERVICE_ACCOUNT }}
+          WORKFLOW_MODE: ${{ inputs.mode }}
+          AUREVO_CI_CONFIRM_PHRASE: ${{ inputs.confirm_phrase }}
+        run: |
+          if [ -z "${GCP_WORKLOAD_IDENTITY_PROVIDER:-}" ]; then
+            echo "::error::Missing required GitHub secret: GCP_WORKLOAD_IDENTITY_PROVIDER"
+            exit 1
+          fi
+
+          if [ -z "${GCP_SERVICE_ACCOUNT:-}" ]; then
+            echo "::error::Missing required GitHub secret: GCP_SERVICE_ACCOUNT"
+            exit 1
+          fi
+
+          if [ "${GCP_SERVICE_ACCOUNT}" != "aurevo-hosting-deployer@aurevo-50fac.iam.gserviceaccount.com" ]; then
+            echo "::error::GCP_SERVICE_ACCOUNT does not match the allowlisted service account."
+            exit 1
+          fi
+
+          if [ "${WORKFLOW_MODE}" != "dry-run" ] && [ "${WORKFLOW_MODE}" != "apply" ]; then
+            echo "::error::Unsupported workflow mode."
+            exit 1
+          fi
+
+          if [ "${WORKFLOW_MODE}" = "apply" ]; then
+            if [ "${AUREVO_CI_CONFIRM_PHRASE:-}" != "aurevo-50fac:aurevo.admin.team@gmail.com" ]; then
+              echo "::error::Exact confirmation phrase is required when mode is apply."
+              exit 1
+            fi
+          fi
+
+      - name: Install Functions dependencies
+        working-directory: functions
+        run: npm ci
+
+      - name: Authenticate to Google Cloud via OIDC (Workload Identity Federation)
+        uses: google-github-actions/auth@c200f3691d83b41bf9bbd8638997a462592937ed # v2.1.13
+        with:
+          workload_identity_provider: ${{ secrets.GCP_WORKLOAD_IDENTITY_PROVIDER }}
+          service_account: ${{ secrets.GCP_SERVICE_ACCOUNT }}
+          cleanup_credentials: true
+
+      - name: Run Super Admin provisioning dry-run (aurevo-50fac)
+        env:
+          GOOGLE_CLOUD_PROJECT: aurevo-50fac
+        run: >-
+          node functions/scripts/provision-super-admin.mjs
+          --dry-run
+          --project=aurevo-50fac
+          --email=aurevo.admin.team@gmail.com
+
+      - name: Apply Super Admin custom claim (aurevo-50fac)
+        if: success() && inputs.mode == 'apply'
+        env:
+          GOOGLE_CLOUD_PROJECT: aurevo-50fac
+          AUREVO_CI_CONFIRM_PHRASE: ${{ inputs.confirm_phrase }}
+        run: >-
+          node functions/scripts/provision-super-admin.mjs
+          --apply
+          --ci-confirm
+          --project=aurevo-50fac
+          --email=aurevo.admin.team@gmail.com

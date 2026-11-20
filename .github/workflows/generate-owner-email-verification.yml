@@ -42,6 +42,7 @@ jobs:
           service_account: ${{ secrets.GCP_SERVICE_ACCOUNT }}
           cleanup_credentials: true
       - name: Generate verification link (not emailed)
+        working-directory: functions
         env:
           OWNER_EMAIL: ${{ inputs.owner_email }}
         run: |
@@ -64,6 +65,6 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: aurevo-owner-email-verification
-          path: owner-email-verification.txt
+          path: functions/owner-email-verification.txt
           retention-days: 1
           if-no-files-found: error

@@ -91,7 +91,7 @@ jobs:
       - name: Install Admin SDK dependencies
         working-directory: functions
         run: npm ci
-      - name: Authenticate with Google Cloud using OIDC
+      - name: Validate provisioning script syntax\n        run: node --check functions/scripts/provision-restaurant-owner.mjs\n      - name: Authenticate with Google Cloud using OIDC
         uses: google-github-actions/auth@c200f3691d83b41bf9bbd8638997a462592937ed # v2.1.13
         with:
           workload_identity_provider: ${{ secrets.GCP_WORKLOAD_IDENTITY_PROVIDER }}

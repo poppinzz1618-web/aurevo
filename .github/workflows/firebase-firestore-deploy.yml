@@ -1,0 +1,45 @@
+name: Deploy Firestore Rules and Indexes
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  id-token: write
+
+concurrency:
+  group: firestore-deploy-aurevo-50fac
+  cancel-in-progress: false
+
+jobs:
+  deploy-firestore:
+    name: Deploy Firestore Rules and Indexes (aurevo-50fac)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 24.12.0
+        uses: actions/setup-node@v4
+        with:
+          node-version: '24.12.0'
+
+      - name: Validate OIDC configuration
+        env:
+          GCP_WORKLOAD_IDENTITY_PROVIDER: ${{ secrets.GCP_WORKLOAD_IDENTITY_PROVIDER }}
+          GCP_SERVICE_ACCOUNT: ${{ secrets.GCP_SERVICE_ACCOUNT }}
+        run: |
+          test -n "$GCP_WORKLOAD_IDENTITY_PROVIDER" || { echo "::error::Missing GCP_WORKLOAD_IDENTITY_PROVIDER"; exit 1; }
+          test -n "$GCP_SERVICE_ACCOUNT" || { echo "::error::Missing GCP_SERVICE_ACCOUNT"; exit 1; }
+
+      - name: Authenticate to Google Cloud via OIDC
+        uses: google-github-actions/auth@v2
+        with:
+          workload_identity_provider: ${{ secrets.GCP_WORKLOAD_IDENTITY_PROVIDER }}
+          service_account: ${{ secrets.GCP_SERVICE_ACCOUNT }}
+
+      - name: Install Firebase CLI
+        run: npm install --global firebase-tools@15
+
+      - name: Deploy Firestore security rules and indexes only
+        run: firebase deploy --only firestore:rules,firestore:indexes --project aurevo-50fac --non-interactive

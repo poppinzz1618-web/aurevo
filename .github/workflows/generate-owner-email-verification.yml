@@ -1,0 +1,69 @@
+name: AUREVO Generate Owner Email Verification Link
+
+on:
+  workflow_dispatch:
+    inputs:
+      owner_email:
+        description: Existing Firebase Auth email to verify
+        required: true
+        type: string
+
+permissions:
+  contents: read
+  id-token: write
+
+jobs:
+  generate-link:
+    if: github.repository == 'poppinzz1618-web/aurevo'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout selected branch
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - name: Setup Node.js
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: functions/package-lock.json
+      - name: Validate required secrets
+        env:
+          WIF_PROVIDER: ${{ secrets.GCP_WORKLOAD_IDENTITY_PROVIDER }}
+          SERVICE_ACCOUNT: ${{ secrets.GCP_SERVICE_ACCOUNT }}
+        run: |
+          test -n "${WIF_PROVIDER:-}" || { echo "::error::Missing GCP_WORKLOAD_IDENTITY_PROVIDER"; exit 1; }
+          test "${SERVICE_ACCOUNT:-}" = "aurevo-hosting-deployer@aurevo-50fac.iam.gserviceaccount.com" || { echo "::error::Service account allowlist mismatch"; exit 1; }
+      - name: Install Firebase Admin SDK
+        working-directory: functions
+        run: npm ci
+      - name: Authenticate to Google Cloud
+        uses: google-github-actions/auth@c200f3691d83b41bf9bbd8638997a462592937ed # v2.1.13
+        with:
+          workload_identity_provider: ${{ secrets.GCP_WORKLOAD_IDENTITY_PROVIDER }}
+          service_account: ${{ secrets.GCP_SERVICE_ACCOUNT }}
+          cleanup_credentials: true
+      - name: Generate verification link (not emailed)
+        env:
+          OWNER_EMAIL: ${{ inputs.owner_email }}
+        run: |
+          node --input-type=module <<'NODE'
+          import { applicationDefault, initializeApp } from 'firebase-admin/app';
+          import { getAuth } from 'firebase-admin/auth';
+          import { writeFileSync } from 'node:fs';
+          const email = String(process.env.OWNER_EMAIL || '').trim().toLowerCase();
+          if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) throw new Error('Invalid email address.');
+          const app = initializeApp({ credential: applicationDefault(), projectId: 'aurevo-50fac' });
+          const auth = getAuth(app);
+          const user = await auth.getUserByEmail(email);
+          if (user.disabled) throw new Error('Firebase Auth user is disabled.');
+          if (user.emailVerified) throw new Error('This email is already verified; no link needed.');
+          const link = await auth.generateEmailVerificationLink(email);
+          writeFileSync('owner-email-verification.txt', 'Send this link privately to the account owner. They must open it to verify the email.\n\n' + link + '\n', { mode: 0o600 });
+          console.log('Verification link generated. It was not emailed or printed in logs.');
+          NODE
+      - name: Upload private verification-link artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: aurevo-owner-email-verification
+          path: owner-email-verification.txt
+          retention-days: 1
+          if-no-files-found: error

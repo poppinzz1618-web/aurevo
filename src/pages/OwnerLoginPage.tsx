@@ -1,5 +1,5 @@
 import { useState, type FormEvent } from 'react';
-import { Link } from 'react-router-dom';
+import { Link, useNavigate } from 'react-router-dom';
 import {
   AlertCircle,
   CheckCircle2,
@@ -37,6 +37,7 @@ const OWNER_MODULES = [
 ];
 
 export function OwnerLoginPage() {
+  const navigate = useNavigate();
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
@@ -86,6 +87,7 @@ export function OwnerLoginPage() {
     }
 
     setSession(result.data);
+    navigate('/owner/dashboard', { replace: true });
     setAuthFeedback({
       tone: 'success',
       title: 'Authenticated as Restaurant Owner',

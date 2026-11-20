@@ -1,6 +1,6 @@
 import {
-  addDoc, collection, deleteDoc, doc, getDoc, getDocs, orderBy, query,
-  serverTimestamp, updateDoc, where,
+  collection, deleteDoc, doc, getDoc, getDocs, orderBy, query,
+  serverTimestamp, setDoc, updateDoc, where,
 } from 'firebase/firestore';
 import { getFirebaseServices } from './app';
 import { tenantPaths } from './paths';
@@ -51,7 +51,7 @@ export async function saveOwnerCategory(restaurantId: string, input: { id?: stri
   const db = dbForOwner();
   const payload = { restaurantId, name: input.name.trim(), description: input.description.trim(), sortOrder: input.sortOrder, isVisible: input.isVisible, updatedAt: serverTimestamp() };
   if (input.id) await updateDoc(doc(db, tenantPaths.categoryDoc(restaurantId, input.id)), payload);
-  else await addDoc(collection(db, tenantPaths.categoriesCollection(restaurantId)), { ...payload, createdAt: serverTimestamp() });
+  else { const ref = doc(collection(db, tenantPaths.categoriesCollection(restaurantId))); await setDoc(ref, { id: ref.id, ...payload, createdAt: serverTimestamp() }); }
 }
 
 export async function deleteOwnerCategory(restaurantId: string, categoryId: string): Promise<void> {
@@ -62,7 +62,7 @@ export async function saveOwnerMenuItem(restaurantId: string, input: { id?: stri
   const db = dbForOwner();
   const payload = { restaurantId, categoryId: input.categoryId, name: input.name.trim(), description: input.description.trim(), priceMinor: Math.round(input.price * 100), currency: input.currency, imageUrl: input.imageUrl.trim() || null, isAvailable: input.isAvailable, isPublished: input.isPublished, categoryVisible: input.categoryVisible, dietaryTags: input.dietaryTags, sortOrder: input.sortOrder, updatedAt: serverTimestamp() };
   if (input.id) await updateDoc(doc(db, tenantPaths.menuItemDoc(restaurantId, input.id)), payload);
-  else await addDoc(collection(db, tenantPaths.menuItemsCollection(restaurantId)), { ...payload, createdAt: serverTimestamp() });
+  else { const ref = doc(collection(db, tenantPaths.menuItemsCollection(restaurantId))); await setDoc(ref, { id: ref.id, ...payload, createdAt: serverTimestamp() }); }
 }
 
 export async function deleteOwnerMenuItem(restaurantId: string, itemId: string): Promise<void> {
@@ -74,7 +74,7 @@ export async function saveOwnerTable(restaurantId: string, input: { id?: string;
   const ref = input.id ? doc(db, tenantPaths.tableDoc(restaurantId, input.id)) : doc(collection(db, tenantPaths.tablesCollection(restaurantId)));
   const id = ref.id;
   const payload = { id, restaurantId, tableNumber: input.tableNumber.trim(), label: input.label.trim(), seatCapacity: input.seatCapacity, active: input.active, qrPath: `/menu/${restaurantId}?table=${encodeURIComponent(input.tableNumber.trim())}` };
-  if (input.id) await updateDoc(ref, payload); else await (await import('firebase/firestore')).setDoc(ref, payload);
+  if (input.id) await updateDoc(ref, payload); else await setDoc(ref, payload);
 }
 
 export async function updateOwnerOrderStatus(restaurantId: string, orderId: string, status: Order['status']): Promise<void> {
@@ -82,5 +82,5 @@ export async function updateOwnerOrderStatus(restaurantId: string, orderId: stri
 }
 
 export async function createOwnerSupportTicket(restaurantId: string, uid: string, subject: string): Promise<void> {
-  await addDoc(collection(dbForOwner(), 'supportTickets'), { restaurantId, submittedByUid: uid, subject: subject.trim(), status: 'open', priority: 'normal', createdAt: serverTimestamp(), updatedAt: serverTimestamp() }).then(async ref => updateDoc(ref, { id: ref.id }));
+  const ref = doc(collection(dbForOwner(), 'supportTickets')); await setDoc(ref, { id: ref.id, restaurantId, submittedByUid: uid, subject: subject.trim(), status: 'open', priority: 'normal', createdAt: serverTimestamp(), updatedAt: serverTimestamp() });
 }

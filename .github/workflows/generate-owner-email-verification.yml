@@ -63,7 +63,7 @@ jobs:
           console.log('Verification link generated. It was not emailed and is not printed in logs.');
           NODE
       - name: Upload private verification-link artifact
-        uses: actions/upload-artifact@ea0bab0b8a3b5b7c8b3e3c6e8d2b3b7f2d9a3e1c # v4
+        uses: actions/upload-artifact@v4
         with:
           name: aurevo-owner-email-verification
           path: owner-email-verification.txt

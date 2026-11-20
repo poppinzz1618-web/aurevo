@@ -24,10 +24,10 @@ const slug = clean('slug').toLowerCase();
 const address = clean('address');
 const phone = clean('phone');
 const description = clean('description');
-if (!/^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$/.test(email)) throw new Error('Invalid owner email.');
+if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) throw new Error('Invalid owner email.');
 if (!/^[a-zA-Z0-9_-]{1,128}$/.test(restaurantId)) throw new Error('Invalid restaurant ID.');
 if (!/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(slug) || slug.length < 2 || slug.length > 80) throw new Error('Slug must be 2-80 lowercase letters/numbers separated by hyphens.');
-if (!displayName || displayName.length > 120 || !restaurantName || restaurantName.length > 120) throw new Error('Owner display name and restaurant name are required (max 120 chars).');
+if (!displayName || displayName.length > 100 || !restaurantName || restaurantName.length > 120) throw new Error('Owner display name and restaurant name are required (max 120 chars).');
 if (address.length > 300 || phone.length > 32 || description.length > 1000) throw new Error('Address, phone, or description exceeds allowed length.');
 const confirmation = `${PROJECT}:${email}:${restaurantId}:${slug}`;
 if (args.mode === 'apply') {

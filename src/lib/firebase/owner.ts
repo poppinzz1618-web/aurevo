@@ -1,0 +1,86 @@
+import {
+  addDoc, collection, deleteDoc, doc, getDoc, getDocs, orderBy, query,
+  serverTimestamp, updateDoc, where,
+} from 'firebase/firestore';
+import { getFirebaseServices } from './app';
+import { tenantPaths } from './paths';
+import type { DiningTable, MenuCategory, MenuItem, Order, RestaurantProfile, SupportTicket } from './types';
+
+function dbForOwner() {
+  const services = getFirebaseServices();
+  if (!services?.auth.currentUser) throw new Error('Sign in as a restaurant owner first.');
+  return services.db;
+}
+
+export interface OwnerWorkspace {
+  restaurant: RestaurantProfile;
+  categories: MenuCategory[];
+  items: MenuItem[];
+  tables: DiningTable[];
+  orders: Order[];
+  tickets: SupportTicket[];
+}
+
+export async function loadOwnerWorkspace(restaurantId: string): Promise<OwnerWorkspace> {
+  const db = dbForOwner();
+  const root = tenantPaths.restaurantDoc(restaurantId);
+  const restaurantSnap = await getDoc(doc(db, root));
+  if (!restaurantSnap.exists()) throw new Error('Your restaurant workspace is not available.');
+  const [categories, items, tables, orders, tickets] = await Promise.all([
+    getDocs(query(collection(db, tenantPaths.categoriesCollection(restaurantId)), orderBy('sortOrder', 'asc'))),
+    getDocs(query(collection(db, tenantPaths.menuItemsCollection(restaurantId)), orderBy('sortOrder', 'asc'))),
+    getDocs(query(collection(db, tenantPaths.tablesCollection(restaurantId)), orderBy('tableNumber', 'asc'))),
+    getDocs(query(collection(db, tenantPaths.ordersCollection(restaurantId)), orderBy('createdAt', 'desc'))),
+    getDocs(query(collection(db, 'supportTickets'), where('restaurantId', '==', restaurantId), orderBy('createdAt', 'desc'))),
+  ]);
+  return {
+    restaurant: { id: restaurantSnap.id, ...restaurantSnap.data() } as RestaurantProfile,
+    categories: categories.docs.map(d => ({ id: d.id, ...d.data() } as MenuCategory)),
+    items: items.docs.map(d => ({ id: d.id, ...d.data() } as MenuItem)),
+    tables: tables.docs.map(d => ({ id: d.id, ...d.data() } as DiningTable)),
+    orders: orders.docs.map(d => ({ id: d.id, ...d.data() } as Order)),
+    tickets: tickets.docs.map(d => ({ id: d.id, ...d.data() } as SupportTicket)),
+  };
+}
+
+export async function saveOwnerProfile(restaurantId: string, patch: Partial<Pick<RestaurantProfile, 'name'|'description'|'address'|'phone'|'openingHours'|'currency'|'timezone'|'logoUrl'|'coverImageUrl'>>): Promise<void> {
+  await updateDoc(doc(dbForOwner(), tenantPaths.restaurantDoc(restaurantId)), { ...patch, updatedAt: serverTimestamp() });
+}
+
+export async function saveOwnerCategory(restaurantId: string, input: { id?: string; name: string; description: string; sortOrder: number; isVisible: boolean }): Promise<void> {
+  const db = dbForOwner();
+  const payload = { restaurantId, name: input.name.trim(), description: input.description.trim(), sortOrder: input.sortOrder, isVisible: input.isVisible, updatedAt: serverTimestamp() };
+  if (input.id) await updateDoc(doc(db, tenantPaths.categoryDoc(restaurantId, input.id)), payload);
+  else await addDoc(collection(db, tenantPaths.categoriesCollection(restaurantId)), { ...payload, createdAt: serverTimestamp() });
+}
+
+export async function deleteOwnerCategory(restaurantId: string, categoryId: string): Promise<void> {
+  await deleteDoc(doc(dbForOwner(), tenantPaths.categoryDoc(restaurantId, categoryId)));
+}
+
+export async function saveOwnerMenuItem(restaurantId: string, input: { id?: string; categoryId: string; name: string; description: string; price: number; currency: string; imageUrl: string; isAvailable: boolean; isPublished: boolean; categoryVisible: boolean; dietaryTags: string[]; sortOrder: number }): Promise<void> {
+  const db = dbForOwner();
+  const payload = { restaurantId, categoryId: input.categoryId, name: input.name.trim(), description: input.description.trim(), priceMinor: Math.round(input.price * 100), currency: input.currency, imageUrl: input.imageUrl.trim() || null, isAvailable: input.isAvailable, isPublished: input.isPublished, categoryVisible: input.categoryVisible, dietaryTags: input.dietaryTags, sortOrder: input.sortOrder, updatedAt: serverTimestamp() };
+  if (input.id) await updateDoc(doc(db, tenantPaths.menuItemDoc(restaurantId, input.id)), payload);
+  else await addDoc(collection(db, tenantPaths.menuItemsCollection(restaurantId)), { ...payload, createdAt: serverTimestamp() });
+}
+
+export async function deleteOwnerMenuItem(restaurantId: string, itemId: string): Promise<void> {
+  await deleteDoc(doc(dbForOwner(), tenantPaths.menuItemDoc(restaurantId, itemId)));
+}
+
+export async function saveOwnerTable(restaurantId: string, input: { id?: string; tableNumber: string; label: string; seatCapacity: number; active: boolean }): Promise<void> {
+  const db = dbForOwner();
+  const ref = input.id ? doc(db, tenantPaths.tableDoc(restaurantId, input.id)) : doc(collection(db, tenantPaths.tablesCollection(restaurantId)));
+  const id = ref.id;
+  const payload = { id, restaurantId, tableNumber: input.tableNumber.trim(), label: input.label.trim(), seatCapacity: input.seatCapacity, active: input.active, qrPath: `/menu/${restaurantId}?table=${encodeURIComponent(input.tableNumber.trim())}` };
+  if (input.id) await updateDoc(ref, payload); else await (await import('firebase/firestore')).setDoc(ref, payload);
+}
+
+export async function updateOwnerOrderStatus(restaurantId: string, orderId: string, status: Order['status']): Promise<void> {
+  await updateDoc(doc(dbForOwner(), tenantPaths.orderDoc(restaurantId, orderId)), { status, updatedAt: serverTimestamp() });
+}
+
+export async function createOwnerSupportTicket(restaurantId: string, uid: string, subject: string): Promise<void> {
+  await addDoc(collection(dbForOwner(), 'supportTickets'), { restaurantId, submittedByUid: uid, subject: subject.trim(), status: 'open', priority: 'normal', createdAt: serverTimestamp(), updatedAt: serverTimestamp() }).then(async ref => updateDoc(ref, { id: ref.id }));
+}

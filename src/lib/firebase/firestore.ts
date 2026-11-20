@@ -9,6 +9,7 @@ import {
   where,
 } from 'firebase/firestore';
 import { httpsCallable } from 'firebase/functions';
+import { signInAnonymously } from 'firebase/auth';
 import { ensureAppCheckInitialized, getFirebaseServices } from './app';
 import { mapFirebaseError, type AurevoServiceError } from './errors';
 import { normalizeRestaurantSlug, tenantPaths } from './paths';
@@ -158,6 +159,10 @@ export async function submitCustomerOrder(
           'Firebase services are not connected in this environment. Configure VITE_FIREBASE_* variables in .env.local to submit orders.',
       },
     };
+  }
+
+  if (!services.auth.currentUser) {
+    try { await signInAnonymously(services.auth); } catch (error) { return { ok: false, error: mapFirebaseError(error) }; }
   }
 
   if (!services.auth.currentUser) {

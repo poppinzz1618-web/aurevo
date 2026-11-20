@@ -7,6 +7,7 @@ import {
   fetchPublishedMenuBySlug,
   getFirebaseConfigStatus,
   normalizeRestaurantSlug,
+  submitCustomerOrder,
   tenantPaths,
   type PublishedMenuPayload,
 } from '../lib/firebase';
@@ -34,6 +35,9 @@ export function CustomerMenuEntryPage() {
   const [lookupError, setLookupError] = useState<string | null>(null);
   const [menuData, setMenuData] = useState<PublishedMenuPayload | null>(null);
   const [notFoundSlug, setNotFoundSlug] = useState(false);
+  const [cart, setCart] = useState<Record<string, number>>({});
+  const [placingOrder, setPlacingOrder] = useState(false);
+  const [orderFeedback, setOrderFeedback] = useState<string | null>(null);
 
   const firebaseStatus = getFirebaseConfigStatus();
   const normalizedActiveSlug = restaurantSlug
@@ -49,6 +53,8 @@ export function CustomerMenuEntryPage() {
   useEffect(() => {
     if (!normalizedActiveSlug) {
       setMenuData(null);
+      setCart({});
+      setOrderFeedback(null);
       setLookupError(null);
       setNotFoundSlug(false);
       return;
@@ -84,6 +90,17 @@ export function CustomerMenuEntryPage() {
     };
   }, [normalizedActiveSlug]);
 
+  async function handlePlaceOrder() {
+    if (!menuData || !normalizedActiveSlug) return;
+    const lines = Object.entries(cart).filter(([, quantity]) => quantity > 0);
+    if (!lines.length) { setOrderFeedback('Add at least one item to your cart.'); return; }
+    setPlacingOrder(true); setOrderFeedback(null);
+    const result = await submitCustomerOrder({ restaurantId: menuData.restaurant.id, tableNumber: activeTable || 'Takeaway', items: lines.map(([menuItemId, quantity]) => ({ menuItemId, quantity })), idempotencyKey: crypto.randomUUID() });
+    setPlacingOrder(false);
+    if (!result.ok) { setOrderFeedback(result.error.message); return; }
+    setOrderFeedback('Order ' + result.data.orderId + ' placed. Verified total: ' + new Intl.NumberFormat('en-IN',{style:'currency',currency:result.data.currency}).format(result.data.totalMinor/100));
+    setCart({});
+  }
   function handleRouteResolve(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const cleaned = normalizeRestaurantSlug(slugInput);
@@ -265,10 +282,17 @@ export function CustomerMenuEntryPage() {
                           <CheckCircle2 className="h-4 w-4 shrink-0" aria-hidden="true" />
                           <span>Loaded live menu for {menuData.restaurant.name}</span>
                         </div>
-                        <p className="text-sm text-[#3D5268]">
-                          {menuData.categories.length} visible categories ·{' '}
-                          {menuData.items.length} menu items
-                        </p>
+                        <p className="text-sm text-[#3D5268]">{menuData.categories.length} visible categories · {menuData.items.length} menu items</p>
+                        <div className="space-y-4 border-t border-[#E2E8F0] pt-4">
+                          {menuData.categories.map((category) => <section key={category.id} className="space-y-2">
+                            <h3 className="font-display text-base font-semibold text-[#071D35]">{category.name}</h3>
+                            {menuData.items.filter((item) => item.categoryId === category.id).map((item) => <div key={item.id} className="flex items-center justify-between gap-3 rounded-lg border border-[#E2E8F0] p-3">
+                              <div className="min-w-0"><p className="text-sm font-semibold text-[#071D35]">{item.name}</p><p className="text-xs text-[#617488]">{item.description}</p><p className="mt-1 text-sm font-semibold text-[#007E6B]">{new Intl.NumberFormat("en-IN",{style:"currency",currency:item.currency}).format(item.priceMinor/100)}</p>{!item.isAvailable&&<p className="text-xs text-[#B45309]">Currently unavailable</p>}</div>
+                              <div className="flex items-center gap-2"><button type="button" disabled={!cart[item.id]} onClick={()=>setCart(p=>({...p,[item.id]:Math.max(0,(p[item.id]??0)-1)}))} className="h-8 w-8 rounded-full border">−</button><span className="w-4 text-center text-sm">{cart[item.id]??0}</span><button type="button" disabled={!item.isAvailable} onClick={()=>setCart(p=>({...p,[item.id]:(p[item.id]??0)+1}))} className="h-8 w-8 rounded-full bg-[#071D35] text-white disabled:opacity-40">+</button></div>
+                            </div>)}
+                          </section>)}
+                          <div className="rounded-lg bg-[#F7F9FB] p-4"><div className="flex items-center justify-between text-sm font-semibold"><span>Cart items</span><span>{Object.values(cart).reduce((a,b)=>a+b,0)}</span></div><button type="button" disabled={placingOrder||!Object.values(cart).some(q=>q>0)} onClick={()=>void handlePlaceOrder()} className="mt-3 w-full rounded-lg bg-[#071D35] px-4 py-3 text-sm font-semibold text-white disabled:opacity-50">{placingOrder?"Placing secure order…":"Place order · Table " + (activeTable||"Takeaway")}</button>{orderFeedback&&<p role="status" className="mt-3 text-xs text-[#3D5268]">{orderFeedback}</p>}</div>
+                        </div>
                       </div>
                     )}
                   </div>

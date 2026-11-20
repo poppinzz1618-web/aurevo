@@ -356,9 +356,14 @@ function preflightAdcCredentials() {
   );
 
   if (!existsSync(standardAdcPath)) {
-    throw new Error(
-      'Standard ADC file (~/.config/gcloud/application_default_credentials.json) was not found and GOOGLE_APPLICATION_CREDENTIALS is not set. Run "gcloud auth application-default login" (or "gcloud auth application-default login --no-launch-browser") first.'
+    // Cloud Shell and other Google-managed runtimes can provide ADC through
+    // the metadata server without a local application_default_credentials.json.
+    // Defer credential discovery to google-auth-library's applicationDefault()
+    // and the access-token preflight below instead of forcing an interactive login.
+    console.log(
+      'ADC Preflight      : no local ADC file; checking environment/metadata credentials through Google Auth'
     );
+    return;
   }
 
   let isStandardFile = false;

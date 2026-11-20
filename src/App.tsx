@@ -4,6 +4,7 @@ import { LandingPage } from './pages/LandingPage';
 import { CustomerMenuEntryPage } from './pages/CustomerMenuEntryPage';
 import { OwnerLoginPage } from './pages/OwnerLoginPage';
 import { SuperAdminLoginPage } from './pages/SuperAdminLoginPage';
+import { SuperAdminDashboardPage } from './pages/SuperAdminDashboardPage';
 import { DesignSystemPage } from './pages/DesignSystemPage';
 import { ArchitecturePage } from './pages/ArchitecturePage';
 import { NotFoundPage } from './pages/NotFoundPage';
@@ -24,8 +25,9 @@ export default function App() {
           <Route path="/owner/login" element={<OwnerLoginPage />} />
 
           {/* Interface 03: AUREVO Super Admin Entry Points */}
-          <Route path="/admin" element={<Navigate to="/admin/login" replace />} />
+          <Route path="/admin" element={<Navigate to="/admin/dashboard" replace />} />
           <Route path="/admin/login" element={<SuperAdminLoginPage />} />
+          <Route path="/admin/dashboard" element={<SuperAdminDashboardPage />} />
 
           {/* Milestone 1 Foundation Reference Pages */}
           <Route path="/design-system" element={<DesignSystemPage />} />

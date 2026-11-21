@@ -1,5 +1,6 @@
 import { FirebaseError } from 'firebase/app';
 import { signInAnonymously } from 'firebase/auth';
+import { getToken } from 'firebase/app-check';
 import {
   collection,
   doc,
@@ -15,7 +16,6 @@ import {
   where,
   type Unsubscribe,
 } from 'firebase/firestore';
-import { httpsCallable } from 'firebase/functions';
 import { ensureAppCheckInitialized, getFirebaseServices } from './app';
 import { mapFirebaseError, type AurevoServiceError } from './errors';
 import {
@@ -316,12 +316,9 @@ export function subscribePublishedMenuBySlug(
 }
 
 /**
- * Submits a customer order exclusively through the `createVerifiedOrder`
- * Cloud Function v2 callable endpoint.
- *
- * Ensures a Firebase Auth UID (signing in guest diners anonymously if needed)
- * and App Check attestation before invoking the server callable.
- * Never writes directly to Firestore from the client and never fakes success.
+ * Submits a customer order to the Spark-compatible Cloudflare Worker.
+ * Firebase Auth and App Check tokens are verified server-side; prices are
+ * re-read from Firestore by the Worker. No direct client order write occurs.
  */
 export async function submitCustomerOrder(
   input: SubmitCustomerOrderInput
@@ -332,8 +329,21 @@ export async function submitCustomerOrder(
       ok: false,
       error: {
         code: 'FIREBASE_NOT_CONFIGURED',
-        message:
-          'Firebase services are not connected in this environment. Configure VITE_FIREBASE_* variables in .env.local to submit orders.',
+        message: 'Firebase services are not connected in this environment.',
+      },
+    };
+  }
+
+  const apiUrl = (
+    import.meta.env as ImportMetaEnv & { VITE_AUREVO_ORDER_API_URL?: string }
+  ).VITE_AUREVO_ORDER_API_URL?.trim();
+
+  if (!apiUrl) {
+    return {
+      ok: false,
+      error: {
+        code: 'FIREBASE_NOT_CONFIGURED',
+        message: 'Secure order service is not configured yet. Please try again later.',
       },
     };
   }
@@ -363,6 +373,29 @@ export async function submitCustomerOrder(
       }
     }
 
+    if (!services.appCheck) {
+      return {
+        ok: false,
+        error: {
+          code: 'UNAUTHENTICATED',
+          message: 'App Check is not configured. Please contact the restaurant.',
+        },
+      };
+    }
+
+    const currentUser = services.auth.currentUser;
+    if (!currentUser) {
+      return {
+        ok: false,
+        error: { code: 'UNAUTHENTICATED', message: 'Customer authentication is required.' },
+      };
+    }
+
+    const [idToken, appCheckToken] = await Promise.all([
+      currentUser.getIdToken(),
+      getToken(services.appCheck),
+    ]);
+
     const requestPayload: CreateVerifiedOrderRequest = {
       restaurantId: input.restaurantId.trim(),
       tableNumber: input.tableNumber.trim(),
@@ -379,13 +412,43 @@ export async function submitCustomerOrder(
         : {}),
     };
 
-    const createVerifiedOrderFn = httpsCallable<
-      CreateVerifiedOrderRequest,
-      CreateVerifiedOrderResponse
-    >(services.functions, 'createVerifiedOrder');
+    const response = await fetch(`${apiUrl.replace(/\\/+$/, '')}/orders`, {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${idToken}`,
+        'X-Firebase-AppCheck': appCheckToken.token,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify(requestPayload),
+    });
 
-    const response = await createVerifiedOrderFn(requestPayload);
-    return { ok: true, data: response.data };
+    const result = (await response.json()) as {
+      ok?: boolean;
+      data?: CreateVerifiedOrderResponse;
+      error?: { code?: string; message?: string };
+    };
+
+    if (!response.ok || !result.ok || !result.data) {
+      const code = result.error?.code;
+      const mappedCode: AurevoServiceError['code'] =
+        code === 'UNAUTHENTICATED' ? 'UNAUTHENTICATED' :
+        code === 'INVALID_ARGUMENT' ? 'INVALID_ARGUMENT' :
+        code === 'NOT_FOUND' ? 'NOT_FOUND' :
+        code === 'FAILED_PRECONDITION' ? 'FAILED_PRECONDITION' :
+        code === 'ALREADY_EXISTS' ? 'ALREADY_EXISTS' :
+        code === 'PERMISSION_DENIED' ? 'PERMISSION_DENIED' :
+        code === 'RESOURCE_EXHAUSTED' ? 'TOO_MANY_REQUESTS' :
+        'UNKNOWN_ERROR';
+      return {
+        ok: false,
+        error: {
+          code: mappedCode,
+          message: result.error?.message || 'Unable to place the order securely. Please try again.',
+        },
+      };
+    }
+
+    return { ok: true, data: result.data };
   } catch (error) {
     return { ok: false, error: mapFirebaseError(error) };
   }

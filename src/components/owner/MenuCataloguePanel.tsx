@@ -1,5 +1,5 @@
 import { useMemo, useState, type FormEvent } from 'react';
-import { deleteOwnerCategory, deleteOwnerMenuItem, saveOwnerCategory, saveOwnerMenuItem } from '../../lib/firebase/owner';
+import { deleteOwnerCategory, deleteOwnerMenuItem, loadOwnerWorkspace, saveOwnerCategory, saveOwnerMenuItem } from '../../lib/firebase/owner';
 import type { MenuCategory, MenuItem } from '../../lib/firebase/types';
 import type { OwnerWorkspace } from '../../lib/firebase/owner';
 
@@ -102,7 +102,7 @@ export function MenuCataloguePanel({ data, restaurantId, onRefresh }: Props) {
     await run(async () => {
       const categoryMap = new Map(data.categories.map(category => [category.name.trim().toLowerCase(), category]));
       const duplicateKeys = new Set(data.items.map(item => item.categoryId + '|' + item.name.trim().toLowerCase()));
-      let added = 0; let skipped = 0; let nextSort = data.items.length;
+      let added = 0; let skipped = 0; let nextSort = data.items.length; let importSummary = '';
       for (let index = 0; index < rows.length; index++) {
         const row = rows[index] as Record<string, unknown>;
         const categoryName = typeof row?.category === 'string' ? row.category.trim() : '';

@@ -30,7 +30,7 @@ jobs:
 
       - name: Install dependencies
         run: |
-          npm ci
+          npm install --no-audit --no-fund
           npm --prefix functions ci
 
       - name: Install Firebase CLI

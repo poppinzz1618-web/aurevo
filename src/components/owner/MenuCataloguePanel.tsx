@@ -99,10 +99,11 @@ export function MenuCataloguePanel({ data, restaurantId, onRefresh }: Props) {
     let rows: unknown;
     try { rows = JSON.parse(bulkText); } catch { setError(true); setMessage('Bulk import must be valid JSON: an array of category, name and price records.'); return; }
     if (!Array.isArray(rows) || rows.length === 0 || rows.length > 500) { setError(true); setMessage('Provide a JSON array containing 1–500 menu items.'); return; }
+    let importSummary = '';
     await run(async () => {
       const categoryMap = new Map(data.categories.map(category => [category.name.trim().toLowerCase(), category]));
       const duplicateKeys = new Set(data.items.map(item => item.categoryId + '|' + item.name.trim().toLowerCase()));
-      let added = 0; let skipped = 0; let nextSort = data.items.length; let importSummary = '';
+      let added = 0; let skipped = 0; let nextSort = data.items.length;
       for (let index = 0; index < rows.length; index++) {
         const row = rows[index] as Record<string, unknown>;
         const categoryName = typeof row?.category === 'string' ? row.category.trim() : '';

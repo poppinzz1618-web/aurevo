@@ -55,7 +55,15 @@ export async function saveOwnerCategory(restaurantId: string, input: { id?: stri
 }
 
 export async function deleteOwnerCategory(restaurantId: string, categoryId: string): Promise<void> {
-  await deleteDoc(doc(dbForOwner(), tenantPaths.categoryDoc(restaurantId, categoryId)));
+  const db = dbForOwner();
+  const linkedItems = await getDocs(query(
+    collection(db, tenantPaths.menuItemsCollection(restaurantId)),
+    where('categoryId', '==', categoryId),
+  ));
+  if (!linkedItems.empty) {
+    throw new Error('This category still contains menu items. Move or delete those items before deleting the category.');
+  }
+  await deleteDoc(doc(db, tenantPaths.categoryDoc(restaurantId, categoryId)));
 }
 
 export async function saveOwnerMenuItem(restaurantId: string, input: { id?: string; categoryId: string; name: string; description: string; price: number; currency: string; imageUrl: string; isAvailable: boolean; isPublished: boolean; categoryVisible: boolean; dietaryTags: string[]; sortOrder: number }): Promise<void> {

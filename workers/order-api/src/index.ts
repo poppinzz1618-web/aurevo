@@ -320,7 +320,16 @@ async function handleOrder(request: Request, env: Env, origin: string): Promise<
 export default {
   async fetch(request: Request, env: Env): Promise<Response> {
     const origin = request.headers.get("origin") || "";
-    const allowedOrigin = env.ALLOWED_ORIGIN || origin || "*";
+    const allowedOrigin = env.ALLOWED_ORIGIN || "null";
+    const appIds = (env.FIREBASE_APP_ID_ALLOWLIST || "").split(",").map((value) => value.trim()).filter(Boolean);
+    const configurationReady =
+      /^\d+$/.test(env.FIREBASE_PROJECT_NUMBER || "") &&
+      Boolean(env.FIREBASE_PROJECT_ID) &&
+      Boolean(env.FIREBASE_SERVICE_ACCOUNT_JSON) &&
+      Boolean(env.ALLOWED_ORIGIN && env.ALLOWED_ORIGIN.startsWith("https://")) &&
+      appIds.length > 0;
+    if (!configurationReady) return fail(503, "SERVICE_NOT_CONFIGURED", "Order service is not fully configured.", allowedOrigin);
+    if (origin !== env.ALLOWED_ORIGIN) return fail(403, "ORIGIN_DENIED", "Origin is not allowed.", allowedOrigin);
     if (request.method === "OPTIONS") return new Response(null, { status: 204, headers: {
       "access-control-allow-origin": allowedOrigin,
       "access-control-allow-headers": "authorization, content-type, x-firebase-appcheck",
@@ -329,7 +338,6 @@ export default {
       "vary": "Origin",
     }});
     if (request.method !== "POST") return fail(405, "METHOD_NOT_ALLOWED", "Use POST.", allowedOrigin);
-    if (env.ALLOWED_ORIGIN && origin !== env.ALLOWED_ORIGIN) return fail(403, "ORIGIN_DENIED", "Origin is not allowed.", allowedOrigin);
     if (new URL(request.url).pathname !== "/orders") return fail(404, "NOT_FOUND", "Endpoint not found.", allowedOrigin);
     try {
       return await handleOrder(request, env, allowedOrigin);

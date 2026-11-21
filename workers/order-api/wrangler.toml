@@ -7,7 +7,7 @@ workers_dev = true
 FIREBASE_PROJECT_ID = "aurevo-50fac"
 # Set this to the numeric project number from Firebase Project Settings.
 # Keep FIREBASE_SERVICE_ACCOUNT_JSON as a Cloudflare secret, never in this file.
-FIREBASE_PROJECT_NUMBER = "REPLACE_WITH_FIREBASE_PROJECT_NUMBER"
+FIREBASE_PROJECT_NUMBER = "752609462120"
 ALLOWED_ORIGIN = "https://aurevo-50fac.web.app"
 # Optional comma-separated Firebase App IDs. Recommended to set before production.
-FIREBASE_APP_ID_ALLOWLIST = ""
+FIREBASE_APP_ID_ALLOWLIST = "1:752609462120:web:5f64a525fb1c3cb85ff8dd"

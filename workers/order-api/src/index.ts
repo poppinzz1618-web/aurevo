@@ -143,10 +143,19 @@ function encodeValue(value: unknown): Json {
   throw new Error("Unsupported Firestore value.");
 }
 function encodeFields(data: Json): Record<string, Json> {
-  return Object.fromEntries(Object.entries(data).map(([key, value]) => [key, encodeValue(value)]));
+  const timestampKeys = new Set(["createdAt", "updatedAt"]);
+  return Object.fromEntries(Object.entries(data).map(([key, value]) => [
+    key,
+    timestampKeys.has(key) && typeof value === "string"
+      ? { timestampValue: value }
+      : encodeValue(value),
+  ]));
+}
+function documentResourceName(projectId: string, path: string): string {
+  return `projects/${projectId}/databases/(default)/documents/${path}`;
 }
 function documentPath(projectId: string, path: string): string {
-  return `https://firestore.googleapis.com/v1/projects/${projectId}/databases/(default)/documents/${path}`;
+  return `https://firestore.googleapis.com/v1/${documentResourceName(projectId, path)}`;
 }
 async function readDoc(env: Env, token: string, path: string): Promise<{ data: Json | null; updateTime?: string }> {
   const response = await fetch(documentPath(env.FIREBASE_PROJECT_ID, path), { headers: { authorization: `Bearer ${token}` } });
@@ -169,7 +178,7 @@ async function commit(env: Env, token: string, writes: Json[]): Promise<void> {
   }
 }
 function updateWrite(projectId: string, path: string, data: Json, precondition: Json): Json {
-  return { update: { name: documentPath(projectId, path), fields: encodeFields(data) }, currentDocument: precondition };
+  return { update: { name: documentResourceName(projectId, path), fields: encodeFields(data) }, currentDocument: precondition };
 }
 function createWrite(projectId: string, path: string, data: Json): Json {
   return updateWrite(projectId, path, data, { exists: false });
@@ -280,7 +289,18 @@ async function handleOrder(request: Request, env: Env, origin: string): Promise<
   const timestamp = new Date().toISOString();
   const order = { id: orderId, restaurantId: input.restaurantId, tableNumber: input.tableNumber, status: "pending", items: verifiedItems, subtotalMinor, taxMinor: 0, totalMinor: subtotalMinor, currency: restaurant.currency, pricingVerified: true, customerUid: uid, ...(input.customerNotes ? { customerNotes: input.customerNotes } : {}), ...(input.idempotencyKey ? { idempotencyKey: input.idempotencyKey } : {}), createdAt: timestamp, updatedAt: timestamp };
   const rateData = { uidHash, windowMs: 600000, maxOrders: 5, recentOrderTimestampsMs: [...recent, now], expiresAtMs: now + 600000, updatedAt: timestamp };
-  const writes: Json[] = [createWrite(env.FIREBASE_PROJECT_ID, orderPath, order)];
+  const writes: Json[] = [
+    { verify: documentResourceName(env.FIREBASE_PROJECT_ID, `restaurants/${input.restaurantId}`), currentDocument: { updateTime: reads[0].updateTime } },
+    ...menuDocs.map((entry, index) => ({
+      verify: documentResourceName(env.FIREBASE_PROJECT_ID, `restaurants/${input.restaurantId}/menuItems/${uniqueIds[index]}`),
+      currentDocument: { updateTime: entry.updateTime },
+    })),
+    ...categories.map((entry, index) => ({
+      verify: documentResourceName(env.FIREBASE_PROJECT_ID, `restaurants/${input.restaurantId}/categories/${categoryList[index]}`),
+      currentDocument: { updateTime: entry.updateTime },
+    })),
+    createWrite(env.FIREBASE_PROJECT_ID, orderPath, order),
+  ];
   if (rate.data) writes.push(updateWrite(env.FIREBASE_PROJECT_ID, ratePath, rateData, rate.updateTime ? { updateTime: rate.updateTime } : { exists: true }));
   else writes.push(createWrite(env.FIREBASE_PROJECT_ID, ratePath, rateData));
   if (idemPath) {

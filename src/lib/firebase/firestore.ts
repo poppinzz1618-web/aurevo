@@ -1,24 +1,38 @@
+import { FirebaseError } from 'firebase/app';
+import { signInAnonymously } from 'firebase/auth';
 import {
   collection,
   doc,
   getDoc,
   getDocs,
   limit,
+  onSnapshot,
   orderBy,
   query,
+  serverTimestamp,
+  setDoc,
+  updateDoc,
   where,
+  type Unsubscribe,
 } from 'firebase/firestore';
 import { httpsCallable } from 'firebase/functions';
-import { signInAnonymously } from 'firebase/auth';
 import { ensureAppCheckInitialized, getFirebaseServices } from './app';
 import { mapFirebaseError, type AurevoServiceError } from './errors';
-import { normalizeRestaurantSlug, tenantPaths } from './paths';
+import {
+  assertValidFirestoreId,
+  normalizeRestaurantSlug,
+  tenantPaths,
+} from './paths';
+import { buildCustomerMenuPath, isValidTableNumberInput } from '../qr';
 import type {
   CreateVerifiedOrderRequest,
   CreateVerifiedOrderResponse,
+  DiningTable,
   MenuCategory,
   MenuItem,
+  Order,
   OrderRequestLineItem,
+  OrderStatus,
   RestaurantProfile,
   RestaurantSlugIndex,
 } from './types';
@@ -139,12 +153,175 @@ export async function fetchPublishedMenuBySlug(
 }
 
 /**
+ * Resolves a public restaurant URL slug and attaches live Firestore listeners
+ * so owner price, availability, and item updates appear immediately in the
+ * customer digital menu while complying with `firestore.rules` filters.
+ */
+export function subscribePublishedMenuBySlug(
+  rawSlug: string,
+  onData: (payload: PublishedMenuPayload | null) => void,
+  onError: (error: AurevoServiceError) => void
+): Unsubscribe {
+  const services = getFirebaseServices();
+  if (!services) {
+    onError({
+      code: 'FIREBASE_NOT_CONFIGURED',
+      message:
+        'Cloud Firestore is not connected in this environment. Configure VITE_FIREBASE_* variables in .env.local to load live restaurant menus.',
+    });
+    return () => {};
+  }
+
+  const slug = normalizeRestaurantSlug(rawSlug);
+  if (!slug || slug.length < 2 || slug.length > 80) {
+    onData(null);
+    return () => {};
+  }
+
+  let cancelled = false;
+  let unsubRestaurant: Unsubscribe | null = null;
+  let unsubCategories: Unsubscribe | null = null;
+  let unsubItems: Unsubscribe | null = null;
+
+  const cleanupListeners = () => {
+    unsubRestaurant?.();
+    unsubCategories?.();
+    unsubItems?.();
+    unsubRestaurant = null;
+    unsubCategories = null;
+    unsubItems = null;
+  };
+
+  void (async () => {
+    try {
+      const slugSnap = await getDoc(doc(services.db, tenantPaths.slugDoc(slug)));
+      if (cancelled) return;
+
+      if (!slugSnap.exists()) {
+        onData(null);
+        return;
+      }
+
+      const slugRecord = slugSnap.data() as RestaurantSlugIndex;
+      if (!slugRecord.active || !slugRecord.restaurantId) {
+        onData(null);
+        return;
+      }
+
+      const restaurantId = slugRecord.restaurantId;
+      let latestRestaurant: RestaurantProfile | null = null;
+      let latestCategories: MenuCategory[] = [];
+      let latestItems: MenuItem[] = [];
+      let readyRestaurant = false;
+      let readyCategories = false;
+      let readyItems = false;
+
+      const emitIfReady = () => {
+        if (cancelled || !readyRestaurant || !readyCategories || !readyItems) {
+          return;
+        }
+        if (
+          !latestRestaurant ||
+          latestRestaurant.status !== 'active' ||
+          !latestRestaurant.menuPublished
+        ) {
+          onData(null);
+          return;
+        }
+
+        const visibleCategoryIds = new Set(
+          latestCategories.map((cat) => cat.id)
+        );
+        const publishedItems = latestItems.filter((item) =>
+          visibleCategoryIds.has(item.categoryId)
+        );
+
+        onData({
+          restaurant: latestRestaurant,
+          categories: latestCategories,
+          items: publishedItems,
+        });
+      };
+
+      unsubRestaurant = onSnapshot(
+        doc(services.db, tenantPaths.restaurantDoc(restaurantId)),
+        (snap) => {
+          readyRestaurant = true;
+          latestRestaurant = snap.exists()
+            ? {
+                id: snap.id,
+                ...(snap.data() as Omit<RestaurantProfile, 'id'>),
+              }
+            : null;
+          emitIfReady();
+        },
+        (error) => {
+          if (!cancelled) onError(mapFirebaseError(error));
+        }
+      );
+
+      const categoriesQuery = query(
+        collection(services.db, tenantPaths.categoriesCollection(restaurantId)),
+        where('isVisible', '==', true),
+        orderBy('sortOrder', 'asc'),
+        limit(100)
+      );
+      unsubCategories = onSnapshot(
+        categoriesQuery,
+        (snap) => {
+          readyCategories = true;
+          latestCategories = snap.docs.map((entry) => ({
+            id: entry.id,
+            ...(entry.data() as Omit<MenuCategory, 'id'>),
+          }));
+          emitIfReady();
+        },
+        (error) => {
+          if (!cancelled) onError(mapFirebaseError(error));
+        }
+      );
+
+      const itemsQuery = query(
+        collection(services.db, tenantPaths.menuItemsCollection(restaurantId)),
+        where('isPublished', '==', true),
+        where('categoryVisible', '==', true),
+        orderBy('sortOrder', 'asc'),
+        limit(500)
+      );
+      unsubItems = onSnapshot(
+        itemsQuery,
+        (snap) => {
+          readyItems = true;
+          latestItems = snap.docs.map((entry) => ({
+            id: entry.id,
+            ...(entry.data() as Omit<MenuItem, 'id'>),
+          }));
+          emitIfReady();
+        },
+        (error) => {
+          if (!cancelled) onError(mapFirebaseError(error));
+        }
+      );
+    } catch (error) {
+      if (!cancelled) {
+        onError(mapFirebaseError(error));
+      }
+    }
+  })();
+
+  return () => {
+    cancelled = true;
+    cleanupListeners();
+  };
+}
+
+/**
  * Submits a customer order exclusively through the `createVerifiedOrder`
  * Cloud Function v2 callable endpoint.
  *
- * Client-side price, tax, discount, and total values are never sent or trusted;
- * the server fetches authoritative prices from Firestore and returns the
- * verified order ID and total.
+ * Ensures a Firebase Auth UID (signing in guest diners anonymously if needed)
+ * and App Check attestation before invoking the server callable.
+ * Never writes directly to Firestore from the client and never fakes success.
  */
 export async function submitCustomerOrder(
   input: SubmitCustomerOrderInput
@@ -161,22 +338,30 @@ export async function submitCustomerOrder(
     };
   }
 
-  if (!services.auth.currentUser) {
-    try { await signInAnonymously(services.auth); } catch (error) { return { ok: false, error: mapFirebaseError(error) }; }
-  }
-
-  if (!services.auth.currentUser) {
-    return {
-      ok: false,
-      error: {
-        code: 'UNAUTHENTICATED',
-        message: 'Customer authentication is required before placing an order.',
-      },
-    };
-  }
-
   try {
     ensureAppCheckInitialized(services.app);
+
+    if (!services.auth.currentUser) {
+      try {
+        await signInAnonymously(services.auth);
+      } catch (authError) {
+        if (
+          authError instanceof FirebaseError &&
+          (authError.code === 'auth/admin-restricted-operation' ||
+            authError.code === 'auth/operation-not-allowed')
+        ) {
+          return {
+            ok: false,
+            error: {
+              code: 'FAILED_PRECONDITION',
+              message:
+                'Guest order placement requires Anonymous Authentication to be enabled in Firebase Authentication Console.',
+            },
+          };
+        }
+        return { ok: false, error: mapFirebaseError(authError) };
+      }
+    }
 
     const requestPayload: CreateVerifiedOrderRequest = {
       restaurantId: input.restaurantId.trim(),
@@ -201,6 +386,298 @@ export async function submitCustomerOrder(
 
     const response = await createVerifiedOrderFn(requestPayload);
     return { ok: true, data: response.data };
+  } catch (error) {
+    return { ok: false, error: mapFirebaseError(error) };
+  }
+}
+
+export interface TenantTablesPayload {
+  restaurant: RestaurantProfile | null;
+  tables: DiningTable[];
+}
+
+export interface CreateTenantTableInput {
+  restaurantId: string;
+  restaurantSlug: string;
+  tableNumber: string;
+  label?: string;
+  seatCapacity?: number;
+}
+
+/**
+ * Fetches an authenticated owner's isolated restaurant profile and dining tables
+ * from `restaurants/{restaurantId}` and `restaurants/{restaurantId}/tables`.
+ */
+export async function fetchTenantRestaurantAndTables(
+  restaurantId: string
+): Promise<FirestoreResult<TenantTablesPayload>> {
+  const services = getFirebaseServices();
+  if (!services) {
+    return {
+      ok: false,
+      error: {
+        code: 'FIREBASE_NOT_CONFIGURED',
+        message:
+          'Cloud Firestore is not connected in this environment. Configure VITE_FIREBASE_* variables in .env.local to manage dining tables.',
+      },
+    };
+  }
+
+  let cleanRestaurantId: string;
+  try {
+    cleanRestaurantId = assertValidFirestoreId(restaurantId, 'restaurantId');
+  } catch (error) {
+    return {
+      ok: false,
+      error: {
+        code: 'INVALID_ARGUMENT',
+        message:
+          error instanceof Error ? error.message : 'Invalid restaurant identifier.',
+      },
+    };
+  }
+
+  try {
+    const restaurantRef = doc(
+      services.db,
+      tenantPaths.restaurantDoc(cleanRestaurantId)
+    );
+    const tablesQuery = query(
+      collection(services.db, tenantPaths.tablesCollection(cleanRestaurantId)),
+      orderBy('tableNumber', 'asc'),
+      limit(200)
+    );
+
+    const [restaurantSnap, tablesSnap] = await Promise.all([
+      getDoc(restaurantRef),
+      getDocs(tablesQuery),
+    ]);
+
+    const restaurant: RestaurantProfile | null = restaurantSnap.exists()
+      ? {
+          id: restaurantSnap.id,
+          ...(restaurantSnap.data() as Omit<RestaurantProfile, 'id'>),
+        }
+      : null;
+
+    const tables: DiningTable[] = tablesSnap.docs.map((entry) => ({
+      id: entry.id,
+      ...(entry.data() as Omit<DiningTable, 'id'>),
+    }));
+
+    return {
+      ok: true,
+      data: { restaurant, tables },
+    };
+  } catch (error) {
+    return { ok: false, error: mapFirebaseError(error) };
+  }
+}
+
+/**
+ * Creates a dining table document strictly conforming to `isValidTableData` in
+ * `firestore.rules` while preserving AUREVO's `/menu/{slug}?table={tableNumber}` QR path.
+ */
+export async function createTenantTable(
+  input: CreateTenantTableInput
+): Promise<FirestoreResult<DiningTable>> {
+  const services = getFirebaseServices();
+  if (!services) {
+    return {
+      ok: false,
+      error: {
+        code: 'FIREBASE_NOT_CONFIGURED',
+        message:
+          'Cloud Firestore is not connected in this environment. Configure VITE_FIREBASE_* variables in .env.local to add dining tables.',
+      },
+    };
+  }
+
+  let cleanRestaurantId: string;
+  try {
+    cleanRestaurantId = assertValidFirestoreId(input.restaurantId, 'restaurantId');
+  } catch (error) {
+    return {
+      ok: false,
+      error: {
+        code: 'INVALID_ARGUMENT',
+        message:
+          error instanceof Error ? error.message : 'Invalid restaurant identifier.',
+      },
+    };
+  }
+
+  const trimmedNumber = input.tableNumber.trim();
+  if (!isValidTableNumberInput(trimmedNumber)) {
+    return {
+      ok: false,
+      error: {
+        code: 'INVALID_ARGUMENT',
+        message:
+          'Table number must be 1–24 alphanumeric, hyphen, or underscore characters.',
+      },
+    };
+  }
+
+  const seatCapacity =
+    typeof input.seatCapacity === 'number' && Number.isInteger(input.seatCapacity)
+      ? input.seatCapacity
+      : 4;
+  if (seatCapacity < 1 || seatCapacity > 100) {
+    return {
+      ok: false,
+      error: {
+        code: 'INVALID_ARGUMENT',
+        message: 'Seat capacity must be an integer between 1 and 100.',
+      },
+    };
+  }
+
+  const qrPath = buildCustomerMenuPath(
+    input.restaurantSlug || cleanRestaurantId,
+    trimmedNumber
+  );
+  if (!qrPath || qrPath.length > 200) {
+    return {
+      ok: false,
+      error: {
+        code: 'INVALID_ARGUMENT',
+        message: 'Unable to construct a valid customer menu QR path for this table.',
+      },
+    };
+  }
+
+  const trimmedLabel = (input.label?.trim() || `Table ${trimmedNumber}`).slice(
+    0,
+    60
+  );
+
+  try {
+    const tableRef = doc(
+      collection(services.db, tenantPaths.tablesCollection(cleanRestaurantId))
+    );
+    const payload: DiningTable = {
+      id: tableRef.id,
+      restaurantId: cleanRestaurantId,
+      tableNumber: trimmedNumber,
+      label: trimmedLabel,
+      seatCapacity,
+      active: true,
+      qrPath,
+    };
+
+    await setDoc(tableRef, payload);
+    return { ok: true, data: payload };
+  } catch (error) {
+    return { ok: false, error: mapFirebaseError(error) };
+  }
+}
+
+export const ALLOWED_ORDER_STATUS_TRANSITIONS: Record<
+  OrderStatus,
+  readonly OrderStatus[]
+> = {
+  pending: ['confirmed', 'preparing', 'cancelled'],
+  confirmed: ['preparing', 'ready', 'cancelled'],
+  preparing: ['ready', 'cancelled'],
+  ready: ['served', 'cancelled'],
+  served: [],
+  cancelled: [],
+};
+
+/**
+ * Streams genuine incoming verified orders for an authenticated restaurant owner.
+ */
+export function subscribeTenantOrders(
+  restaurantId: string,
+  onOrders: (orders: Order[]) => void,
+  onError: (error: AurevoServiceError) => void
+): Unsubscribe {
+  const services = getFirebaseServices();
+  if (!services) {
+    onError({
+      code: 'FIREBASE_NOT_CONFIGURED',
+      message:
+        'Cloud Firestore is not connected in this environment. Configure VITE_FIREBASE_* variables to view orders.',
+    });
+    return () => {};
+  }
+
+  let cleanRestaurantId: string;
+  try {
+    cleanRestaurantId = assertValidFirestoreId(restaurantId, 'restaurantId');
+  } catch (error) {
+    onError({
+      code: 'INVALID_ARGUMENT',
+      message:
+        error instanceof Error ? error.message : 'Invalid restaurant identifier.',
+    });
+    return () => {};
+  }
+
+  const ordersQuery = query(
+    collection(services.db, tenantPaths.ordersCollection(cleanRestaurantId)),
+    orderBy('createdAt', 'desc'),
+    limit(100)
+  );
+
+  return onSnapshot(
+    ordersQuery,
+    (snap) => {
+      const orders: Order[] = snap.docs.map((entry) => ({
+        id: entry.id,
+        ...(entry.data() as Omit<Order, 'id'>),
+      }));
+      onOrders(orders);
+    },
+    (error) => {
+      onError(mapFirebaseError(error));
+    }
+  );
+}
+
+/**
+ * Updates an order's operational status in Firestore (`status` + `updatedAt`)
+ * strictly matching `isValidOrderStatusTransition` in `firestore.rules`.
+ */
+export async function updateTenantOrderStatus(
+  restaurantId: string,
+  orderId: string,
+  prevStatus: OrderStatus,
+  nextStatus: OrderStatus
+): Promise<FirestoreResult<{ orderId: string; status: OrderStatus }>> {
+  const services = getFirebaseServices();
+  if (!services) {
+    return {
+      ok: false,
+      error: {
+        code: 'FIREBASE_NOT_CONFIGURED',
+        message: 'Cloud Firestore is not connected in this environment.',
+      },
+    };
+  }
+
+  if (!ALLOWED_ORDER_STATUS_TRANSITIONS[prevStatus].includes(nextStatus)) {
+    return {
+      ok: false,
+      error: {
+        code: 'FAILED_PRECONDITION',
+        message: `Cannot transition order from "${prevStatus}" to "${nextStatus}".`,
+      },
+    };
+  }
+
+  try {
+    const cleanRestaurantId = assertValidFirestoreId(restaurantId, 'restaurantId');
+    const cleanOrderId = assertValidFirestoreId(orderId, 'orderId');
+    await updateDoc(
+      doc(services.db, tenantPaths.orderDoc(cleanRestaurantId, cleanOrderId)),
+      {
+        status: nextStatus,
+        updatedAt: serverTimestamp(),
+      }
+    );
+    return { ok: true, data: { orderId: cleanOrderId, status: nextStatus } };
   } catch (error) {
     return { ok: false, error: mapFirebaseError(error) };
   }

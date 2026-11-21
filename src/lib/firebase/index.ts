@@ -17,18 +17,32 @@ export {
   type FirebaseEnvSource,
 } from './config';
 export {
+  ALLOWLISTED_ADMIN_VERIFICATION_EMAIL,
+  reloadAdminVerificationSession,
   requestPasswordReset,
+  sendCurrentAdminVerificationEmail,
+  signInAdminWithVerificationCheck,
   signInWithRole,
   signOutSession,
   subscribeToAuthSession,
+  type AdminReloadOutcome,
+  type AdminSignInOutcome,
   type AuthResult,
 } from './auth';
 export {
+  ALLOWED_ORDER_STATUS_TRANSITIONS,
+  createTenantTable,
   fetchPublishedMenuBySlug,
+  fetchTenantRestaurantAndTables,
   submitCustomerOrder,
+  subscribePublishedMenuBySlug,
+  subscribeTenantOrders,
+  updateTenantOrderStatus,
+  type CreateTenantTableInput,
   type FirestoreResult,
   type PublishedMenuPayload,
   type SubmitCustomerOrderInput,
+  type TenantTablesPayload,
 } from './firestore';
 export {
   mapFirebaseError,

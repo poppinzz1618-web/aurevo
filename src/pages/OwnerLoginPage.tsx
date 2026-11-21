@@ -1,5 +1,5 @@
-import { useState, type FormEvent } from 'react';
-import { Link, useNavigate } from 'react-router-dom';
+import { useEffect, useState, type FormEvent } from 'react';
+import { Link } from 'react-router-dom';
 import {
   AlertCircle,
   CheckCircle2,
@@ -7,13 +7,18 @@ import {
   EyeOff,
   Info,
   Lock,
+  LogOut,
 } from 'lucide-react';
 import { AurevoLogo } from '../components/brand/AurevoLogo';
+import { OwnerOrdersManager } from '../components/owner/OwnerOrdersManager';
+import { TableQrManager } from '../components/qr/TableQrManager';
 import { Button, Surface, TextInput } from '../design-system';
 import {
   getFirebaseConfigStatus,
   requestPasswordReset,
   signInWithRole,
+  signOutSession,
+  subscribeToAuthSession,
   type AuthSession,
 } from '../lib/firebase';
 
@@ -37,7 +42,6 @@ const OWNER_MODULES = [
 ];
 
 export function OwnerLoginPage() {
-  const navigate = useNavigate();
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
@@ -49,8 +53,29 @@ export function OwnerLoginPage() {
     detail: string;
   } | null>(null);
   const [session, setSession] = useState<AuthSession | null>(null);
+  const [workspaceTab, setWorkspaceTab] = useState<'orders' | 'tables'>('orders');
 
   const firebaseStatus = getFirebaseConfigStatus();
+
+  useEffect(() => {
+    return subscribeToAuthSession((nextSession) => {
+      if (
+        nextSession &&
+        nextSession.role === 'restaurant_owner' &&
+        nextSession.restaurantId
+      ) {
+        setSession(nextSession);
+      } else {
+        setSession(null);
+      }
+    });
+  }, []);
+
+  async function handleSignOut() {
+    await signOutSession();
+    setSession(null);
+    setAuthFeedback(null);
+  }
 
   function validateForm(): boolean {
     const errors: { email?: string; password?: string } = {};
@@ -87,7 +112,6 @@ export function OwnerLoginPage() {
     }
 
     setSession(result.data);
-    navigate('/owner/dashboard', { replace: true });
     setAuthFeedback({
       tone: 'success',
       title: 'Authenticated as Restaurant Owner',
@@ -281,8 +305,19 @@ export function OwnerLoginPage() {
               </form>
 
               {session && (
-                <div className="border-t border-[#E2E8F0] pt-4 text-xs text-[#3D5268] font-mono">
-                  UID: {session.uid} · Tenant: {session.restaurantId ?? 'pending'}
+                <div className="flex flex-wrap items-center justify-between gap-3 border-t border-[#E2E8F0] pt-4">
+                  <span className="text-xs text-[#3D5268] font-mono">
+                    UID: {session.uid} · Tenant: {session.restaurantId ?? 'pending'}
+                  </span>
+                  <Button
+                    type="button"
+                    variant="secondary"
+                    size="sm"
+                    onClick={() => void handleSignOut()}
+                  >
+                    <LogOut className="h-3.5 w-3.5" aria-hidden="true" />
+                    <span>Sign Out</span>
+                  </Button>
                 </div>
               )}
 
@@ -341,6 +376,51 @@ export function OwnerLoginPage() {
             </div>
           </Surface>
         </div>
+
+        {session?.restaurantId && (
+          <div className="mt-8 space-y-5">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div
+                role="tablist"
+                aria-label="Owner Workspace Sections"
+                className="inline-flex items-center gap-1 rounded-xl border border-[#E2E8F0] bg-white p-1"
+              >
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={workspaceTab === 'orders'}
+                  onClick={() => setWorkspaceTab('orders')}
+                  className={`min-h-[40px] rounded-lg px-4 text-xs font-semibold transition-colors cursor-pointer ${
+                    workspaceTab === 'orders'
+                      ? 'bg-[#071D35] text-white'
+                      : 'text-[#3D5268] hover:text-[#071D35]'
+                  }`}
+                >
+                  Live Orders
+                </button>
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={workspaceTab === 'tables'}
+                  onClick={() => setWorkspaceTab('tables')}
+                  className={`min-h-[40px] rounded-lg px-4 text-xs font-semibold transition-colors cursor-pointer ${
+                    workspaceTab === 'tables'
+                      ? 'bg-[#071D35] text-white'
+                      : 'text-[#3D5268] hover:text-[#071D35]'
+                  }`}
+                >
+                  Table &amp; QR Codes
+                </button>
+              </div>
+            </div>
+
+            {workspaceTab === 'orders' ? (
+              <OwnerOrdersManager restaurantId={session.restaurantId} />
+            ) : (
+              <TableQrManager restaurantId={session.restaurantId} />
+            )}
+          </div>
+        )}
       </div>
     </section>
   );

@@ -9,10 +9,17 @@ export interface PublicLayoutProps {
 
 export function PublicLayout({ children }: PublicLayoutProps) {
   const { pathname } = useLocation();
+  const isDedicatedCustomerMenu = /^\/menu\/[^/]+/.test(pathname);
 
   useEffect(() => {
     window.scrollTo({ top: 0, behavior: 'auto' });
   }, [pathname]);
+
+  if (isDedicatedCustomerMenu) {
+    return (
+      <div className="min-h-dvh bg-[#F7F9FB] text-[#071D35]">{children}</div>
+    );
+  }
 
   return (
     <div className="flex min-h-screen flex-col bg-white text-[#071D35]">

@@ -33,7 +33,18 @@ export function mapFirebaseError(error: unknown): AurevoServiceError {
       case 'auth/too-many-requests':
         return {
           code: 'TOO_MANY_REQUESTS',
-          message: 'Too many sign-in attempts. Wait a few minutes before trying again.',
+          message: 'Too many authentication or verification requests. Wait a few minutes before trying again.',
+        };
+      case 'auth/user-token-expired':
+      case 'auth/requires-recent-login':
+        return {
+          code: 'UNAUTHENTICATED',
+          message: 'Your sign-in session expired. Sign in again to continue email verification.',
+        };
+      case 'auth/user-disabled':
+        return {
+          code: 'PERMISSION_DENIED',
+          message: 'This account has been disabled in Firebase Authentication.',
         };
       case 'functions/resource-exhausted':
         return {

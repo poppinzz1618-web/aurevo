@@ -1,0 +1,367 @@
+import { useEffect, useMemo, useState } from 'react';
+import {
+  AlertCircle,
+  CheckCircle2,
+  ClipboardList,
+  Clock,
+  Phone,
+  ShieldCheck,
+  User,
+} from 'lucide-react';
+import { Surface } from '../../design-system';
+import {
+  ALLOWED_ORDER_STATUS_TRANSITIONS,
+  subscribeTenantOrders,
+  updateTenantOrderStatus,
+  type Order,
+  type OrderStatus,
+} from '../../lib/firebase';
+import { parseCustomerInfoFromOrderNotes } from '../../lib/cart';
+import { formatMoneyMinor } from '../../lib/menu';
+
+export interface OwnerOrdersManagerProps {
+  restaurantId: string;
+}
+
+const STATUS_LABELS: Record<OrderStatus, string> = {
+  pending: 'Pending',
+  confirmed: 'Confirmed',
+  preparing: 'Preparing',
+  ready: 'Ready',
+  served: 'Served',
+  cancelled: 'Cancelled',
+};
+
+const ACTION_BUTTON_LABELS: Record<OrderStatus, string> = {
+  pending: 'Pending',
+  confirmed: 'Confirm Order',
+  preparing: 'Start Preparing',
+  ready: 'Mark Ready',
+  served: 'Mark Served',
+  cancelled: 'Cancel',
+};
+
+function formatOrderTimestamp(ts: Order['createdAt']): string {
+  if (!ts || typeof ts.toDate !== 'function') return 'Just now';
+  try {
+    return ts.toDate().toLocaleTimeString([], {
+      hour: '2-digit',
+      minute: '2-digit',
+    });
+  } catch {
+    return 'Just now';
+  }
+}
+
+/**
+ * Real-time incoming order manager for authenticated Restaurant Owners.
+ * Reads `restaurants/{restaurantId}/orders` and applies strict Firestore-rules-compliant
+ * status transitions (`pending -> confirmed -> preparing -> ready -> served`).
+ */
+export function OwnerOrdersManager({ restaurantId }: OwnerOrdersManagerProps) {
+  const [orders, setOrders] = useState<Order[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const [statusFilter, setStatusFilter] = useState<'active' | 'completed'>(
+    'active'
+  );
+  const [updatingOrderId, setUpdatingOrderId] = useState<string | null>(null);
+  const [updateError, setUpdateError] = useState<string | null>(null);
+
+  useEffect(() => {
+    setLoading(true);
+    setLoadError(null);
+
+    const unsubscribe = subscribeTenantOrders(
+      restaurantId,
+      (incomingOrders) => {
+        setLoading(false);
+        setLoadError(null);
+        setOrders(incomingOrders);
+      },
+      (error) => {
+        setLoading(false);
+        setLoadError(error.message);
+      }
+    );
+
+    return () => {
+      unsubscribe();
+    };
+  }, [restaurantId]);
+
+  const filteredOrders = useMemo(() => {
+    return orders.filter((order) => {
+      const isDone = order.status === 'served' || order.status === 'cancelled';
+      return statusFilter === 'active' ? !isDone : isDone;
+    });
+  }, [orders, statusFilter]);
+
+  const activeCount = useMemo(
+    () =>
+      orders.filter(
+        (order) => order.status !== 'served' && order.status !== 'cancelled'
+      ).length,
+    [orders]
+  );
+
+  async function handleStatusTransition(
+    order: Order,
+    nextStatus: OrderStatus
+  ) {
+    setUpdateError(null);
+    setUpdatingOrderId(order.id);
+    const result = await updateTenantOrderStatus(
+      restaurantId,
+      order.id,
+      order.status,
+      nextStatus
+    );
+    setUpdatingOrderId(null);
+
+    if (!result.ok) {
+      setUpdateError(result.error.message);
+    }
+  }
+
+  return (
+    <Surface tone="white" padding="lg">
+      <div className="flex flex-col gap-4 border-b border-[#E2E8F0] pb-5 sm:flex-row sm:items-center sm:justify-between">
+        <div className="space-y-1">
+          <div className="flex items-center gap-2 text-xs font-medium text-[#007E6B]">
+            <ClipboardList className="h-4 w-4" aria-hidden="true" />
+            <span>Live Order Management</span>
+          </div>
+          <h2 className="font-display text-xl font-semibold text-[#071D35]">
+            Incoming Customer Orders
+          </h2>
+          <p className="text-sm text-[#3D5268]">
+            Verified table orders appear in real time scoped strictly to your
+            restaurant tenant.
+          </p>
+        </div>
+
+        <div className="flex items-center gap-1 rounded-lg bg-[#F7F9FB] p-1 border border-[#E2E8F0] shrink-0">
+          <button
+            type="button"
+            onClick={() => setStatusFilter('active')}
+            className={`min-h-[36px] rounded-md px-3 text-xs font-semibold transition-colors cursor-pointer tabular-nums ${
+              statusFilter === 'active'
+                ? 'bg-[#071D35] text-white'
+                : 'text-[#3D5268] hover:text-[#071D35]'
+            }`}
+          >
+            Active ({activeCount})
+          </button>
+          <button
+            type="button"
+            onClick={() => setStatusFilter('completed')}
+            className={`min-h-[36px] rounded-md px-3 text-xs font-semibold transition-colors cursor-pointer tabular-nums ${
+              statusFilter === 'completed'
+                ? 'bg-[#071D35] text-white'
+                : 'text-[#3D5268] hover:text-[#071D35]'
+            }`}
+          >
+            Completed ({orders.length - activeCount})
+          </button>
+        </div>
+      </div>
+
+      {updateError && (
+        <div
+          role="alert"
+          className="mt-4 flex items-center gap-2 rounded-lg border border-[#FCA5A5] bg-[#FEF2F2] px-4 py-3 text-xs text-[#7F1D1D]"
+        >
+          <AlertCircle className="h-4 w-4 shrink-0 text-[#B91C1C]" aria-hidden="true" />
+          <span>{updateError}</span>
+        </div>
+      )}
+
+      <div className="mt-5 space-y-4">
+        {loading && (
+          <div className="space-y-3" aria-busy="true">
+            <div className="h-36 w-full animate-pulse rounded-xl bg-[#EFF3F7]" />
+            <div className="h-36 w-full animate-pulse rounded-xl bg-[#EFF3F7]" />
+          </div>
+        )}
+
+        {!loading && loadError && (
+          <div
+            role="alert"
+            className="rounded-lg border border-[#FCA5A5] bg-[#FEF2F2] p-4 text-sm text-[#7F1D1D]"
+          >
+            <div className="flex items-start gap-2.5">
+              <AlertCircle
+                className="mt-0.5 h-4 w-4 shrink-0 text-[#B91C1C]"
+                aria-hidden="true"
+              />
+              <div className="space-y-1">
+                <p className="font-semibold">Unable to Load Incoming Orders</p>
+                <p className="text-xs">{loadError}</p>
+              </div>
+            </div>
+          </div>
+        )}
+
+        {!loading && !loadError && filteredOrders.length === 0 && (
+          <div className="rounded-xl border border-dashed border-[#CBD5E1] bg-[#F7F9FB] p-8 text-center space-y-2">
+            <p className="font-display text-sm font-semibold text-[#071D35]">
+              {statusFilter === 'active'
+                ? 'No active table orders right now'
+                : 'No completed orders yet'}
+            </p>
+            <p className="mx-auto max-w-md text-xs leading-relaxed text-[#617488]">
+              When diners scan a table QR code and submit an order through the
+              verified backend endpoint, it appears here automatically.
+            </p>
+          </div>
+        )}
+
+        {!loading &&
+          !loadError &&
+          filteredOrders.map((order) => {
+            const customerInfo = parseCustomerInfoFromOrderNotes(
+              order.customerNotes
+            );
+            const allowedTransitions =
+              ALLOWED_ORDER_STATUS_TRANSITIONS[order.status] ?? [];
+            const isUpdating = updatingOrderId === order.id;
+
+            return (
+              <article
+                key={order.id}
+                className="rounded-xl border border-[#E2E8F0] bg-[#F7F9FB] p-4 sm:p-5 space-y-4"
+              >
+                <div className="flex flex-wrap items-start justify-between gap-3 border-b border-[#E2E8F0] pb-3.5">
+                  <div className="space-y-1">
+                    <div className="flex flex-wrap items-center gap-2 text-xs">
+                      <span className="font-display text-base font-bold text-[#071D35] tabular-nums">
+                        Table {order.tableNumber}
+                      </span>
+                      <span aria-hidden="true" className="text-[#CBD5E1]">
+                        ·
+                      </span>
+                      <span className="font-semibold text-[#007E6B]">
+                        {STATUS_LABELS[order.status] ?? order.status}
+                      </span>
+                      <span aria-hidden="true" className="text-[#CBD5E1]">
+                        ·
+                      </span>
+                      <span className="inline-flex items-center gap-1 text-[#617488] tabular-nums">
+                        <Clock className="h-3.5 w-3.5" aria-hidden="true" />
+                        <span>{formatOrderTimestamp(order.createdAt)}</span>
+                      </span>
+                    </div>
+                    <p className="font-mono text-[11px] text-[#617488]">
+                      Order ID: {order.id}
+                    </p>
+                  </div>
+
+                  <div className="text-right">
+                    <p className="font-display text-lg font-bold text-[#071D35] tabular-nums">
+                      {formatMoneyMinor(order.totalMinor, order.currency)}
+                    </p>
+                    {order.pricingVerified && (
+                      <p className="inline-flex items-center gap-1 text-[11px] font-medium text-[#007E6B]">
+                        <ShieldCheck className="h-3.5 w-3.5" aria-hidden="true" />
+                        <span>Server-Verified Total</span>
+                      </p>
+                    )}
+                  </div>
+                </div>
+
+                {/* Customer Contact Details */}
+                {(customerInfo.customerName ||
+                  customerInfo.customerPhone ||
+                  customerInfo.notes) && (
+                  <div className="flex flex-wrap items-center gap-x-5 gap-y-1.5 rounded-lg border border-[#E2E8F0] bg-white px-3.5 py-2.5 text-xs text-[#3D5268]">
+                    {customerInfo.customerName && (
+                      <span className="inline-flex items-center gap-1.5 font-medium text-[#071D35]">
+                        <User className="h-3.5 w-3.5 text-[#007E6B]" aria-hidden="true" />
+                        <span>{customerInfo.customerName}</span>
+                      </span>
+                    )}
+                    {customerInfo.customerPhone && (
+                      <span className="inline-flex items-center gap-1.5 tabular-nums">
+                        <Phone className="h-3.5 w-3.5 text-[#007E6B]" aria-hidden="true" />
+                        <span>{customerInfo.customerPhone}</span>
+                      </span>
+                    )}
+                    {customerInfo.notes && (
+                      <span className="text-[#617488]">
+                        Notes: {customerInfo.notes}
+                      </span>
+                    )}
+                  </div>
+                )}
+
+                {/* Ordered Items & Quantities */}
+                <ul className="divide-y divide-[#E2E8F0] rounded-lg border border-[#E2E8F0] bg-white px-3.5">
+                  {order.items.map((line, index) => (
+                    <li
+                      key={`${line.menuItemId}-${index}`}
+                      className="flex items-start justify-between gap-4 py-2.5 text-xs"
+                    >
+                      <div className="space-y-0.5">
+                        <p className="font-medium text-[#071D35] tabular-nums">
+                          <span className="font-mono font-semibold text-[#007E6B]">
+                            {line.quantity}×
+                          </span>{' '}
+                          {line.name}
+                        </p>
+                        {line.notes && (
+                          <p className="text-[#617488]">Note: {line.notes}</p>
+                        )}
+                      </div>
+                      <span className="shrink-0 font-mono text-[#071D35] tabular-nums">
+                        {formatMoneyMinor(
+                          line.unitPriceMinor * line.quantity,
+                          order.currency
+                        )}
+                      </span>
+                    </li>
+                  ))}
+                </ul>
+
+                {/* Valid Operational Status Transition Controls */}
+                {allowedTransitions.length > 0 && (
+                  <div className="flex flex-wrap items-center justify-end gap-2 pt-1">
+                    {allowedTransitions.map((nextStatus) => {
+                      const isCancel = nextStatus === 'cancelled';
+                      return (
+                        <button
+                          key={nextStatus}
+                          type="button"
+                          disabled={isUpdating}
+                          onClick={() =>
+                            void handleStatusTransition(order, nextStatus)
+                          }
+                          className={`inline-flex min-h-[40px] items-center gap-1.5 rounded-lg px-3.5 text-xs font-semibold transition-colors disabled:opacity-50 cursor-pointer ${
+                            isCancel
+                              ? 'border border-[#FCA5A5] bg-white text-[#B91C1C] hover:bg-[#FEF2F2]'
+                              : 'bg-[#071D35] text-white hover:bg-[#0C2B4D]'
+                          }`}
+                        >
+                          {!isCancel && (
+                            <CheckCircle2
+                              className="h-3.5 w-3.5 text-[#00A58C]"
+                              aria-hidden="true"
+                            />
+                          )}
+                          <span>
+                            {isUpdating
+                              ? 'Updating...'
+                              : ACTION_BUTTON_LABELS[nextStatus]}
+                          </span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                )}
+              </article>
+            );
+          })}
+      </div>
+    </Surface>
+  );
+}

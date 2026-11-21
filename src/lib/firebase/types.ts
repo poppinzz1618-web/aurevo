@@ -194,6 +194,8 @@ export interface PlatformSettings {
 export interface AuthSession {
   uid: string;
   email: string | null;
+  emailVerified: boolean;
+  providerIds: string[];
   role: UserRole | null;
   restaurantId: string | null;
 }

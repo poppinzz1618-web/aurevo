@@ -136,3 +136,29 @@
     linear-gradient(to bottom, rgba(7, 29, 53, 0.04) 1px, transparent 1px);
   background-size: 32px 32px;
 }
+
+@media print {
+  @page {
+    size: auto;
+    margin: 14mm;
+  }
+
+  body.aurevo-qr-printing * {
+    visibility: hidden;
+  }
+
+  body.aurevo-qr-printing .aurevo-qr-print-sheet,
+  body.aurevo-qr-printing .aurevo-qr-print-sheet * {
+    visibility: visible;
+  }
+
+  body.aurevo-qr-printing .aurevo-qr-print-sheet {
+    position: fixed;
+    inset: 0;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    background: #ffffff;
+    padding: 24px;
+  }
+}

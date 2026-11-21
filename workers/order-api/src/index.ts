@@ -162,7 +162,7 @@ async function readDoc(env: Env, token: string, path: string): Promise<{ data: J
   if (response.status === 404) return { data: null };
   if (!response.ok) throw new Error("Firestore read failed.");
   const doc = await response.json() as FirestoreDoc;
-  return { data: decodeFields(doc.fields || {}), updateTime: doc.updateTime };
+  return { data: decodeFields((doc.fields || {}) as Record<string, Json>), updateTime: doc.updateTime };
 }
 async function commit(env: Env, token: string, writes: Json[]): Promise<void> {
   const url = `https://firestore.googleapis.com/v1/projects/${env.FIREBASE_PROJECT_ID}/databases/(default)/documents:commit`;

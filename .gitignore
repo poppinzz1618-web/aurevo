@@ -7,3 +7,6 @@ coverage/
 *.log
 .env*
 !.env.example
+
+# Cloudflare Worker local secrets
+.dev.vars

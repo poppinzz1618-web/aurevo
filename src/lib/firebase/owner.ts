@@ -69,11 +69,14 @@ export async function deleteOwnerMenuItem(restaurantId: string, itemId: string):
   await deleteDoc(doc(dbForOwner(), tenantPaths.menuItemDoc(restaurantId, itemId)));
 }
 
-export async function saveOwnerTable(restaurantId: string, input: { id?: string; tableNumber: string; label: string; seatCapacity: number; active: boolean }): Promise<void> {
+export async function saveOwnerTable(restaurantId: string, restaurantSlug: string, input: { id?: string; tableNumber: string; label: string; seatCapacity: number; active: boolean }): Promise<void> {
   const db = dbForOwner();
+  const slug = restaurantSlug.trim().toLowerCase();
+  if (!/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(slug)) throw new Error('A valid public restaurant URL slug is required to create a QR route.');
   const ref = input.id ? doc(db, tenantPaths.tableDoc(restaurantId, input.id)) : doc(collection(db, tenantPaths.tablesCollection(restaurantId)));
   const id = ref.id;
-  const payload = { id, restaurantId, tableNumber: input.tableNumber.trim(), label: input.label.trim(), seatCapacity: input.seatCapacity, active: input.active, qrPath: `/menu/${restaurantId}?table=${encodeURIComponent(input.tableNumber.trim())}` };
+  const tableNumber = input.tableNumber.trim();
+  const payload = { id, restaurantId, tableNumber, label: input.label.trim(), seatCapacity: input.seatCapacity, active: input.active, qrPath: `/menu/${slug}?table=${encodeURIComponent(tableNumber)}` };
   if (input.id) await updateDoc(ref, payload); else await setDoc(ref, payload);
 }
 

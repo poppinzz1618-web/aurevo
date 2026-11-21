@@ -112,9 +112,10 @@ export function MenuCataloguePanel({ data, restaurantId, onRefresh }: Props) {
         if (!categoryName || !name || !Number.isFinite(price) || price < 0 || price > 1000000) throw new Error('Invalid row ' + (index + 1) + ': category, name and a non-negative price are required.');
         let category = categoryMap.get(categoryName.toLowerCase());
         if (!category) {
-          const id = 'cat_' + crypto.randomUUID().replace(/-/g, '').slice(0, 20);
-          await saveOwnerCategory(restaurantId, { id, name: categoryName, description: '', sortOrder: categoryMap.size, isVisible: true });
-          category = { id, restaurantId, name: categoryName, description: '', sortOrder: categoryMap.size, isVisible: true } as MenuCategory;
+          await saveOwnerCategory(restaurantId, { name: categoryName, description: '', sortOrder: categoryMap.size, isVisible: true });
+          const refreshed = await loadOwnerWorkspace(restaurantId);
+          category = refreshed.categories.find(candidate => candidate.name.trim().toLowerCase() === categoryName.toLowerCase());
+          if (!category) throw new Error('Category "' + categoryName + '" was created but could not be reloaded.');
           categoryMap.set(categoryName.toLowerCase(), category);
         }
         const duplicateKey = category.id + '|' + name.toLowerCase();
@@ -126,9 +127,10 @@ export function MenuCataloguePanel({ data, restaurantId, onRefresh }: Props) {
         });
         duplicateKeys.add(duplicateKey); added++;
       }
-      setMessage('Bulk import complete: ' + added + ' added, ' + skipped + ' duplicates skipped.');
+      importSummary = 'Bulk import complete: ' + added + ' added, ' + skipped + ' duplicates skipped.';
     }, 'Bulk import completed.');
     setBulkText('');
+    setMessage(importSummary || 'Bulk import completed.');
   }
 
   return <div className="space-y-4">

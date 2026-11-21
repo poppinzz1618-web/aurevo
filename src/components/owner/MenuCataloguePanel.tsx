@@ -110,7 +110,7 @@ export function MenuCataloguePanel({ data, restaurantId, onRefresh }: Props) {
         const name = typeof row?.name === 'string' ? row.name.trim() : '';
         const price = Number(row?.price);
         const description = typeof row?.description === 'string' ? row.description.trim() : '';
-        if (!categoryName || !name || !Number.isFinite(price) || price < 0 || price > 1000000) throw new Error('Invalid row ' + (index + 1) + ': category, name and a non-negative price are required.');
+        if (!categoryName || categoryName.length > 80 || !name || name.length > 120 || description.length > 800 || !Number.isFinite(price) || price < 0 || price > 1000000) throw new Error('Invalid row ' + (index + 1) + ': category (max 80 chars), item name (max 120 chars), description (max 800 chars) and a valid non-negative price are required.');
         let category = categoryMap.get(categoryName.toLowerCase());
         if (!category) {
           await saveOwnerCategory(restaurantId, { name: categoryName, description: '', sortOrder: categoryMap.size, isVisible: true });

@@ -412,7 +412,7 @@ export async function submitCustomerOrder(
         : {}),
     };
 
-    const response = await fetch(`${apiUrl.replace(/\\/+$/, '')}/orders`, {
+    const response = await fetch(`${apiUrl.replace(/\/+$/, '')}/orders`, {
       method: 'POST',
       headers: {
         Authorization: `Bearer ${idToken}`,

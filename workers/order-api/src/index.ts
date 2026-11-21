@@ -76,8 +76,8 @@ async function verifyJwt(token: string, jwksUrl: string, expectedIssuer: string,
   const valid = await crypto.subtle.verify(
     "RSASSA-PKCS1-v1_5",
     publicKey,
-    decodeB64url(parts[2]),
-    encoder.encode(parts[0] + "." + parts[1]),
+    decodeB64url(parts[2]).buffer as ArrayBuffer,
+    encoder.encode(parts[0] + "." + parts[1]).buffer as ArrayBuffer,
   );
   if (!valid) throw new Error("Invalid token signature.");
   return claims;
@@ -103,7 +103,7 @@ async function getGoogleAccessToken(env: Env): Promise<string> {
   })));
   const unsigned = header + "." + claims;
   const privateKey = await crypto.subtle.importKey(
-    "pkcs8", pemToBytes(serviceAccount.private_key),
+    "pkcs8", pemToBytes(serviceAccount.private_key).buffer as ArrayBuffer,
     { name: "RSASSA-PKCS1-v1_5", hash: "SHA-256" }, false, ["sign"],
   );
   const signature = await crypto.subtle.sign("RSASSA-PKCS1-v1_5", privateKey, encoder.encode(unsigned));
@@ -139,7 +139,7 @@ function encodeValue(value: unknown): Json {
   if (typeof value === "boolean") return { booleanValue: value };
   if (typeof value === "number") return Number.isInteger(value) ? { integerValue: String(value) } : { doubleValue: value };
   if (Array.isArray(value)) return { arrayValue: { values: value.map(encodeValue) } };
-  if (typeof value === "object") return { mapValue: { fields: encodeFields(value as Json) } };
+  if (typeof value === "object") return { mapValue: { fields: encodeFields(value as unknown as Json) } };
   throw new Error("Unsupported Firestore value.");
 }
 function encodeFields(data: Json): Record<string, Json> {
@@ -239,7 +239,7 @@ async function handleOrder(request: Request, env: Env, origin: string): Promise<
   const reads = await Promise.all([
     readDoc(env, token, `restaurants/${input.restaurantId}`),
     readDoc(env, token, ratePath),
-    idemPath ? readDoc(env, token, idemPath) : Promise.resolve({ data: null }),
+    idemPath ? readDoc(env, token, idemPath) : Promise.resolve({ data: null as Json | null, updateTime: undefined as string | undefined }),
     ...[...new Set(input.items.map((item) => item.menuItemId))].map((id) => readDoc(env, token, `restaurants/${input.restaurantId}/menuItems/${id}`)),
   ]);
   const restaurant = reads[0].data;

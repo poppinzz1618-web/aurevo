@@ -1,0 +1,6 @@
+# Copy to .dev.vars locally; never commit actual credentials.
+FIREBASE_PROJECT_ID=aurevo-50fac
+FIREBASE_PROJECT_NUMBER=REPLACE_WITH_FIREBASE_PROJECT_NUMBER
+FIREBASE_SERVICE_ACCOUNT_JSON={"type":"service_account","project_id":"aurevo-50fac","private_key_id":"REDACTED","private_key":"-----BEGIN PRIVATE KEY-----\nREDACTED\n-----END PRIVATE KEY-----\n","client_email":"REDACTED","token_uri":"https://oauth2.googleapis.com/token"}
+ALLOWED_ORIGIN=http://localhost:8787
+FIREBASE_APP_ID_ALLOWLIST=

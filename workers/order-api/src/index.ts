@@ -220,7 +220,7 @@ async function handleOrder(request: Request, env: Env, origin: string): Promise<
   const projectNumber = env.FIREBASE_PROJECT_NUMBER;
   const [authClaims, appClaims] = await Promise.all([
     verifyJwt(idToken, "https://www.googleapis.com/service_accounts/v1/jwk/securetoken@system.gserviceaccount.com", `https://securetoken.google.com/${env.FIREBASE_PROJECT_ID}`, env.FIREBASE_PROJECT_ID),
-    verifyJwt(appCheckToken, "https://firebaseappcheck.googleapis.com/v1/jwks", `https://firebaseappcheck.googleapis.com/${projectNumber}`, `projects/${projectNumber}"),
+    verifyJwt(appCheckToken, "https://firebaseappcheck.googleapis.com/v1/jwks", `https://firebaseappcheck.googleapis.com/${projectNumber}`, `projects/${projectNumber}`),
   ]);
   if (typeof authClaims.sub !== "string" || !/^[a-zA-Z0-9_-]{1,128}$/.test(authClaims.sub)) return fail(401, "UNAUTHENTICATED", "Customer authentication is invalid.", origin);
   if (typeof appClaims.sub !== "string") return fail(401, "UNAUTHENTICATED", "App Check token is invalid.", origin);

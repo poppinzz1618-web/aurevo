@@ -227,7 +227,17 @@ async function handleOrder(request: Request, env: Env, origin: string): Promise<
   const allowedApps = (env.FIREBASE_APP_ID_ALLOWLIST || "").split(",").map((v) => v.trim()).filter(Boolean);
   if (allowedApps.length && !allowedApps.includes(appClaims.sub)) return fail(403, "PERMISSION_DENIED", "This app is not authorized.", origin);
 
-  const input = validatePayload(await request.json());
+  let input: ReturnType<typeof validatePayload>;
+  try {
+    input = validatePayload(await request.json());
+  } catch (error) {
+    return fail(
+      400,
+      "INVALID_ARGUMENT",
+      error instanceof Error ? error.message : "Invalid order request.",
+      origin,
+    );
+  }
   const uid = authClaims.sub;
   const uidHash = await sha256Hex(`uid:${uid}`);
   const requestHash = await sha256Hex(JSON.stringify({ restaurantId: input.restaurantId, tableNumber: input.tableNumber, items: input.items, customerNotes: input.customerNotes ?? null }));

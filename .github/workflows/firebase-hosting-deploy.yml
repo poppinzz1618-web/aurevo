@@ -39,6 +39,7 @@ jobs:
           # Firebase Web App ID is public configuration; pin the verified project value.
           VITE_FIREBASE_APP_ID: 1:752609462120:web:5f64a525fb1c3cb85ff8dd
           VITE_FIREBASE_MEASUREMENT_ID: G-R0B6761CB0
+          VITE_AUREVO_ORDER_API_URL: https://aurevo-order-api.poppinzz1618.workers.dev
           VITE_FIREBASE_APPCHECK_SITE_KEY: ${{ secrets.VITE_FIREBASE_APPCHECK_SITE_KEY }}
           GCP_WORKLOAD_IDENTITY_PROVIDER: ${{ secrets.GCP_WORKLOAD_IDENTITY_PROVIDER }}
           GCP_SERVICE_ACCOUNT: ${{ secrets.GCP_SERVICE_ACCOUNT }}

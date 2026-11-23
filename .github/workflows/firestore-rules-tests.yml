@@ -48,6 +48,10 @@ jobs:
           npm --prefix functions run lint
           npm --prefix functions run build
           npm run lint:rules
+          npx tsc --noEmit -p workers/order-api/tsconfig.json
+
+      - name: Build production frontend smoke test
+        run: npm run build
 
       - name: Run server-side order verification unit tests
         run: npm run test:functions

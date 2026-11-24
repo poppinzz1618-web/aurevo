@@ -41,6 +41,7 @@ jobs:
           cp -p /tmp/aurevo-pr6-sync/workers/order-api/wrangler.toml workers/order-api/wrangler.toml
           cp -p /tmp/aurevo-pr6-sync/workers/order-api/tsconfig.json workers/order-api/tsconfig.json
           cp -p /tmp/aurevo-pr6-sync/workers/order-api/README.md workers/order-api/README.md
+          mkdir -p cloudflare-worker
           cp -p /tmp/aurevo-pr6-sync/cloudflare-worker/pos-worker.ts cloudflare-worker/pos-worker.ts
           cp -p /tmp/aurevo-pr6-sync/cloudflare-worker/wrangler.toml cloudflare-worker/wrangler.toml
           cp -p /tmp/aurevo-pr6-sync/cloudflare-worker/README.md cloudflare-worker/README.md

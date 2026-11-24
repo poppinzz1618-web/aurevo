@@ -46,8 +46,6 @@ jobs:
           cp -p /tmp/aurevo-pr6-sync/cloudflare-worker/wrangler.toml cloudflare-worker/wrangler.toml
           cp -p /tmp/aurevo-pr6-sync/cloudflare-worker/README.md cloudflare-worker/README.md
           cp -p /tmp/aurevo-pr6-sync/tests/posWorker.unit.test.ts tests/posWorker.unit.test.ts
-          cp -p /tmp/aurevo-pr6-sync/.github/workflows/firebase-hosting-deploy.yml .github/workflows/firebase-hosting-deploy.yml
-          cp -p /tmp/aurevo-pr6-sync/.github/workflows/firestore-rules-tests.yml .github/workflows/firestore-rules-tests.yml
           cp -p /tmp/aurevo-pr6-sync/PR6_SYNC_README.md PR6_SYNC_README.md
       - name: Commit synced files to feature branch
         shell: bash
@@ -55,7 +53,7 @@ jobs:
           set -euo pipefail
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add workers/order-api/src/index.ts workers/order-api/wrangler.toml workers/order-api/tsconfig.json workers/order-api/README.md cloudflare-worker/pos-worker.ts cloudflare-worker/wrangler.toml cloudflare-worker/README.md tests/posWorker.unit.test.ts .github/workflows/firebase-hosting-deploy.yml .github/workflows/firestore-rules-tests.yml PR6_SYNC_README.md
+          git add workers/order-api/src/index.ts workers/order-api/wrangler.toml workers/order-api/tsconfig.json workers/order-api/README.md cloudflare-worker/pos-worker.ts cloudflare-worker/wrangler.toml cloudflare-worker/README.md tests/posWorker.unit.test.ts PR6_SYNC_README.md
           if git diff --cached --quiet; then
             echo "No file changes to commit."
           else

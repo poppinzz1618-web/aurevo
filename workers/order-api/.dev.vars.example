@@ -1,6 +1,12 @@
-# Copy to .dev.vars locally; never commit actual credentials.
+# Local-only Cloudflare Worker variables.
+# Copy to .dev.vars for local development; NEVER commit real credentials.
 FIREBASE_PROJECT_ID=aurevo-50fac
-FIREBASE_PROJECT_NUMBER=REPLACE_WITH_FIREBASE_PROJECT_NUMBER
-FIREBASE_SERVICE_ACCOUNT_JSON={"type":"service_account","project_id":"aurevo-50fac","private_key_id":"REDACTED","private_key":"-----BEGIN PRIVATE KEY-----\nREDACTED\n-----END PRIVATE KEY-----\n","client_email":"REDACTED","token_uri":"https://oauth2.googleapis.com/token"}
-ALLOWED_ORIGIN=http://localhost:8787
-FIREBASE_APP_ID_ALLOWLIST=
+FIREBASE_PROJECT_NUMBER=752609462120
+
+# For local dev only, paste a valid service-account JSON value on one line.
+# Keep the real file out of Git. Production must use an encrypted Wrangler secret.
+FIREBASE_SERVICE_ACCOUNT_JSON=
+
+# Exact comma-separated allowlists; names must match WorkerEnv.
+ALLOWED_ORIGINS=http://localhost:8787
+ALLOWED_APP_IDS=1:752609462120:web:5f64a525fb1c3cb85ff8dd

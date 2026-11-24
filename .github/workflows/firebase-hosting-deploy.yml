@@ -91,6 +91,9 @@ jobs:
           workload_identity_provider: ${{ secrets.GCP_WORKLOAD_IDENTITY_PROVIDER }}
           service_account: ${{ secrets.GCP_SERVICE_ACCOUNT }}
 
+      - name: Install Cloud Functions dependencies
+        run: npm ci --prefix functions --no-audit --no-fund
+
       - name: Install Firebase CLI
         run: npm install --global firebase-tools@15
 

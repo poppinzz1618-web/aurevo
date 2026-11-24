@@ -1,29 +1,89 @@
-# AUREVO Spark-compatible Order API (prototype)
+# AUREVO Order & Smart POS Cloudflare Worker (`workers/order-api`)
 
-This Worker is a separate order-submission backend. It does not replace Firebase Auth, Firestore, Hosting, restaurant dashboards, QR routes, or tenant data.
+Production Cloudflare Worker entry point (`src/index.ts`) and Wrangler configuration (`wrangler.toml`) targeting the existing AUREVO Worker at:
 
-## Security model
+- **Worker Name**: `aurevo-order-api`
+- **Production URL**: `https://aurevo-order-api.poppinzz1618.workers.dev`
+- **Firebase Project**: `aurevo-50fac` (Project Number `752609462120`)
+- **Authoritative Source**: Kept synchronized byte-for-byte with `cloudflare-worker/pos-worker.ts`
 
-- Verifies Firebase Authentication ID tokens against Google's Secure Token JWKS.
-- Verifies Firebase App Check tokens against Firebase App Check JWKS.
-- Uses a Cloudflare secret containing a Firebase service-account JSON to access Firestore REST API. Never commit that JSON or paste it into chat.
-- Re-reads restaurant, menu item, and category records from Firestore; client prices and totals are ignored.
-- Uses Firestore commit preconditions for order creation, idempotency, rate-limit state, and catalog version checks.
-- Direct client order writes remain denied by Firestore Security Rules.
+---
 
-## Free-plan constraints
+## Implemented Routes
 
-Cloudflare Workers Free currently documents 100,000 requests/day and 10 ms CPU per request. JWT verification, signing a Google service-account assertion, and multiple Firestore REST operations must be load-tested against the 10 ms CPU ceiling before production. Network wait is not CPU time, but cryptographic work and JSON processing are. A 10 ms limit may be too tight; do not assume free-tier production suitability until measured.
+All `POST` routes enforce strict exact-match CSV `Origin` validation (`403 ORIGIN_DENIED` on missing/unauthorized/substring origins), Firebase App Check verification against project number `752609462120` and `ALLOWED_APP_IDS`, and Firebase ID token (`RS256`) verification.
 
-## Setup still required
+### Customer QR Dining & Order Intake
+- `GET /table-context?restaurantId=...&tableNumber=...`
+  Verifies restaurant status/publication, active table ownership (`restaurantId` & `active === true`), and active non-closed/non-voided `tableSessions` occupancy (`available`, `occupied`, `bill_requested`, `payment_pending`). Ignores stale `tableActiveLocks` pointing to closed or voided sessions.
+- `POST /orders`
+  Server-verified order intake:
+  - Enforces App Check + Firebase Auth UID (anonymous or authenticated)
+  - Verifies table registration, tenant ownership, and active session status (`open` or `bill_requested`)
+  - Validates integer cart quantities (`1..99`, max `200` total units), live menu item availability, live parent category `isVisible === true`, and currency match against `restaurants/{restaurantId}.currency`
+  - Computes pricing strictly server-side (ignoring client price/total fields)
+  - Opens a new `tableSessions` document + `tableActiveLocks` entry when no active session exists, or increments `roundNumber` on subsequent order rounds
+  - Enforces rolling per-UID rate limits and canonical `requestHash` idempotency (`409 already-exists` on payload mismatch)
 
-1. Obtain the Firebase numeric project number from Firebase Project Settings.
-2. Create a Cloudflare account and Worker named `aurevo-order-api`.
-3. Add `FIREBASE_SERVICE_ACCOUNT_JSON` as a Cloudflare Worker secret using a service account with only the minimum Firestore access required. Do not place credentials in Git.
-4. Replace the placeholder project number in `wrangler.toml`, set the Firebase Web App ID allowlist, and set the production origin.
-5. Configure the Worker, test with emulator/staging data, and measure CPU time.
-6. Only after tests pass, set `VITE_AUREVO_ORDER_API_URL` for the frontend and deploy the frontend.
+### Smart POS Staff Routes (`/pos/*`)
+Every `/pos/*` route requires an authorized `restaurant_owner` (`auth.restaurantId === restaurantId` and `ownerUid === auth.uid`) or `super_admin` custom claim, and records tenant-scoped `restaurants/{restaurantId}/posAuditLogs`.
 
-## Important
+- `POST /pos/sessions/open`
+  Opens a staff-initiated walk-in session for an active table (or returns the existing live non-closed/non-voided session) and writes a `session_opened` audit entry.
+- `POST /pos/sessions/request-bill`
+  Transitions an open session and its table occupancy status to `bill_requested` and logs `bill_requested`.
+- `POST /pos/sessions/reopen`
+  Reopens a session (`status: 'open'`) when no payments have been recorded (`paidMinor === 0`), atomically voids any unpaid bill (`bill_voided`), resets `activeBillId: null`, and logs `session_reopened`.
+- `POST /pos/bills/generate`
+  Generates an immutable sequential consolidated bill (`INV-YYYY-NNNNNN`) inside a Firestore REST transaction:
+  - Validates every included order's `restaurantId === restaurantId` (`403`) and `pricingVerified === true` (`412`)
+  - Inspects `activeBillId`: blocks overwriting paid, partially paid, settled, or active finalized bills (`412`), and cleanly voids eligible unpaid `draft` bills (`bill_voided`)
+  - Enforces `requestHash` idempotency via `posIdempotency` (`409` on payload mismatch)
+  - Computes flat/percent discounts, service charge, GST/tax breakdown, and rounding strictly server-side, then logs `bill_generated`.
+- `POST /pos/bills/printed`
+  Atomically increments server-verified `printCount` and `lastPrintedAt` for receipt `REPRINT` headers and logs `bill_printed`.
+- `POST /pos/payments/record`
+  Records `cash`, `upi`, or `card` payments against an active non-voided, non-superseded bill:
+  - Rejects forbidden raw card fields (`cardNumber`, `cvv`, `pan`, `pin`, etc.)
+  - Validates positive safe integer `amountMinor <= 100_000_000` (and optional `tenderedMinor >= amountMinor`)
+  - Enforces `requestHash` idempotency (`409` on payload mismatch), updates `paidMinor` / `balanceDueMinor` / `paymentStatus`, and logs `payment_recorded`.
+- `POST /pos/sessions/close`
+  Enforces payment-gated session closure (`paymentStatus === 'paid' && balanceDueMinor === 0` whenever `activeOrderCount > 0`), releases `tableActiveLocks/{tableId}`, resets table `occupancyStatus` to `'available'`, and logs `session_closed` (or `session_voided` for empty walk-in sessions).
 
-This is an implementation prototype and is not production-ready until the integration tests, concurrency tests, security review, and Cloudflare CPU measurements pass. Do not deploy this Worker or switch customer traffic yet.
+---
+
+## Wrangler Variables & Encrypted Secret
+
+Configured as non-secret `[vars]` in `workers/order-api/wrangler.toml`:
+- `FIREBASE_PROJECT_ID = "aurevo-50fac"`
+- `FIREBASE_PROJECT_NUMBER = "752609462120"`
+- `ALLOWED_APP_IDS = "1:752609462120:web:5f64a525fb1c3cb85ff8dd"`
+- `ALLOWED_ORIGINS = "https://aurevo-50fac.web.app,https://aurevo-50fac.firebaseapp.com"`
+
+Configured strictly as an encrypted Wrangler secret (never commit to git or place in `wrangler.toml`):
+- `FIREBASE_SERVICE_ACCOUNT_JSON` — Firebase Service Account JSON for `aurevo-50fac` with Cloud Datastore / Firestore access.
+
+---
+
+## Local Verification & Deployment Commands
+
+1. Type-check the Worker strictly without emitting artifacts:
+   ```bash
+   npx tsc --noEmit -p workers/order-api/tsconfig.json
+   ```
+2. Run all unit tests covering all Smart POS & verified order Worker routes:
+   ```bash
+   npm run test:functions
+   ```
+3. Verify Cloudflare account ownership of `aurevo-order-api` before any deployment:
+   ```bash
+   npx wrangler whoami
+   ```
+4. Ensure the encrypted service account secret is configured on `aurevo-order-api`:
+   ```bash
+   npx wrangler secret put FIREBASE_SERVICE_ACCOUNT_JSON --config workers/order-api/wrangler.toml
+   ```
+5. Deploy updates directly to the existing `aurevo-order-api` Worker (without creating a duplicate Worker):
+   ```bash
+   npx wrangler deploy --config workers/order-api/wrangler.toml
+   ```

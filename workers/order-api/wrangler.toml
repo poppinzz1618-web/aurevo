@@ -1,13 +1,22 @@
+# Wrangler configuration for the existing AUREVO Spark-safe Smart POS & Order API Worker
+# Target production URL: https://aurevo-order-api.poppinzz1618.workers.dev
+#
+# IMPORTANT:
+#   1. Do NOT invent or hardcode `account_id` here. Authenticate with the
+#      poppinzz1618 Cloudflare account (`npx wrangler login` or CLOUDFLARE_ACCOUNT_ID)
+#      and run `npx wrangler whoami` before deploying so this updates the existing
+#      `aurevo-order-api` Worker instead of creating a duplicate Worker.
+#   2. NEVER store `FIREBASE_SERVICE_ACCOUNT_JSON` or private keys in this file.
+#      Configure it strictly as an encrypted Wrangler secret:
+#        npx wrangler secret put FIREBASE_SERVICE_ACCOUNT_JSON --config workers/order-api/wrangler.toml
+
 name = "aurevo-order-api"
 main = "src/index.ts"
-compatibility_date = "2026-11-22"
+compatibility_date = "2025-11-01"
 workers_dev = true
 
 [vars]
 FIREBASE_PROJECT_ID = "aurevo-50fac"
-# Set this to the numeric project number from Firebase Project Settings.
-# Keep FIREBASE_SERVICE_ACCOUNT_JSON as a Cloudflare secret, never in this file.
 FIREBASE_PROJECT_NUMBER = "752609462120"
-ALLOWED_ORIGIN = "https://aurevo-50fac.web.app"
-# Optional comma-separated Firebase App IDs. Recommended to set before production.
-FIREBASE_APP_ID_ALLOWLIST = "1:752609462120:web:5f64a525fb1c3cb85ff8dd"
+ALLOWED_APP_IDS = "1:752609462120:web:5f64a525fb1c3cb85ff8dd"
+ALLOWED_ORIGINS = "https://aurevo-50fac.web.app,https://aurevo-50fac.firebaseapp.com"

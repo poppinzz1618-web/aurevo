@@ -91,11 +91,8 @@ jobs:
           workload_identity_provider: ${{ secrets.GCP_WORKLOAD_IDENTITY_PROVIDER }}
           service_account: ${{ secrets.GCP_SERVICE_ACCOUNT }}
 
-      - name: Install Cloud Functions dependencies
-        run: npm ci --prefix functions --no-audit --no-fund
-
       - name: Install Firebase CLI
         run: npm install --global firebase-tools@15
 
-      - name: Deploy Hosting, Firestore Rules and Indexes, and Cloud Functions
-        run: firebase deploy --only hosting,firestore,functions --project aurevo-50fac --non-interactive
+      - name: Deploy Firebase Hosting, Firestore Rules and Indexes (Spark-safe)
+        run: firebase deploy --only hosting,firestore --project aurevo-50fac --non-interactive

@@ -14,9 +14,10 @@ rules_version = '2';
 //    active slugs, visible categories, published items in visible categories,
 //    and active tables.
 // 4. Direct client order creation is denied (`allow create: if false;`). Orders
-//    are created exclusively server-side by the `createVerifiedOrder` Cloud
-//    Function v2 after fetching authoritative menu item prices from Firestore
-//    and computing verified totals (`pricingVerified: true`).
+//    are created exclusively server-side by the Cloudflare Order API Worker
+//    after fetching authoritative menu item prices from Firestore and computing
+//    verified totals (`pricingVerified: true`). The Worker uses service-account
+//    credentials and Firestore REST transactions; it never exposes credentials.
 // 5. Orders cannot be deleted by clients or restaurant owners; customers and
 //    owners cannot modify verified line items, prices, or totals.
 
@@ -534,7 +535,7 @@ service cloud.firestore {
         allow delete: if false;
       }
 
-      // Server-exclusive atomic idempotency locks for createVerifiedOrder
+      // Server-exclusive atomic idempotency locks for the verified Order API Worker
       match /orderIdempotency/{idempotencyKeyHash} {
         allow read, write: if false;
       }
@@ -651,7 +652,7 @@ service cloud.firestore {
     }
 
     // -----------------------------------------------------------------------
-    // Server-Exclusive Order Rate-Limit Counters (createVerifiedOrder only)
+    // Server-Exclusive Order Rate-Limit Counters (verified Order API Worker only)
     // -----------------------------------------------------------------------
     match /orderRateLimits/{uidHash} {
       allow read, write: if false;

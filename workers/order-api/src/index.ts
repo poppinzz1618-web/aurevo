@@ -149,6 +149,12 @@ async function getGoogleAccessToken(
     token_uri?: string;
   };
   const projectId = env.FIREBASE_PROJECT_ID || sa.project_id || DEFAULT_PROJECT_ID;
+  // Temporary, non-secret identity diagnostic: never log credential material or tokens.
+  console.info('AUREVO_FIRESTORE_IDENTITY_DIAGNOSTIC', {
+    serviceAccountEmail: sa.client_email || null,
+    credentialProjectId: sa.project_id || null,
+    firestoreProjectId: projectId,
+  });
   const nowSec = Math.floor(Date.now() / 1000);
 
   if (

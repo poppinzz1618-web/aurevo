@@ -506,7 +506,22 @@ class RestFirestoreTxAdapter {
         },
       }),
     });
-    if (!res.ok) return null;
+    if (!res.ok) {
+      const upstreamBody = await res.text().catch(() => '');
+      console.error('Firestore table lookup failed', {
+        restaurantId,
+        tableNumber,
+        status: res.status,
+        statusText: res.statusText,
+        body: upstreamBody.slice(0, 1200),
+      });
+      throw new ApiError(
+        502,
+        'FIRESTORE_TABLE_QUERY_FAILED',
+        `Firestore table lookup failed (HTTP ${res.status}). Check Worker logs for the upstream reason.`,
+        { upstreamStatus: res.status }
+      );
+    }
     const rows = (await res.json()) as Array<{
       document?: { name: string; fields?: Record<string, FirestoreValue> };
     }>;

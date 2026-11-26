@@ -951,4 +951,125 @@ describe('Cloudflare Worker (cloudflare-worker/pos-worker.ts) security & billing
       expect.arrayContaining(['session_opened', 'bill_requested', 'bill_voided', 'session_reopened'])
     );
   });
+
+  it('reduces pending order quantities atomically, preserves original items, recalculates totals, and writes cancellation audit', async () => {
+    const ownerIdToken = await createIdToken('owner_a', {
+      role: 'restaurant_owner',
+      restaurantId: 'rest_a',
+    });
+    const appCheckToken = await createAppCheckToken();
+    fsMock.seed('restaurants/rest_a/tableSessions/session_edit_1', {
+      id: 'session_edit_1',
+      restaurantId: 'rest_a',
+      tableId: 'tbl_01',
+      tableNumber: '01',
+      status: 'open',
+      activeBillId: null,
+      activeOrderCount: 1,
+      runningSubtotalMinor: 20000,
+      orderIds: ['order_edit_1'],
+    });
+    fsMock.seed('restaurants/rest_a/orders/order_edit_1', {
+      id: 'order_edit_1',
+      restaurantId: 'rest_a',
+      tableNumber: '01',
+      tableId: 'tbl_01',
+      tableSessionId: 'session_edit_1',
+      roundNumber: 1,
+      status: 'confirmed',
+      billId: null,
+      items: [{ menuItemId: 'item_chai', name: 'Masala Chai', unitPriceMinor: 10000, quantity: 2 }],
+      subtotalMinor: 20000,
+      taxMinor: 1000,
+      totalMinor: 21000,
+      currency: 'INR',
+      createdAt: '2026-11-26T10:00:00.000Z',
+    });
+
+    const res = await orderApiWorker.fetch(
+      new Request('https://aurevo-order-api.poppinzz1618.workers.dev/pos/orders/modify', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Origin: ORIGIN_PROD,
+          Authorization: `Bearer ${ownerIdToken}`,
+          'X-Firebase-AppCheck': appCheckToken,
+        },
+        body: JSON.stringify({
+          restaurantId: 'rest_a',
+          orderId: 'order_edit_1',
+          items: [{ menuItemId: 'item_chai', quantity: 1 }],
+          reason: 'Customer changed their mind',
+        }),
+      }),
+      baseEnv
+    );
+    expect(res.status).toBe(200);
+    const updated = (await res.json()) as Record<string, unknown>;
+    expect((updated.items as Array<{ quantity: number }>)[0].quantity).toBe(1);
+    expect((updated.originalItems as Array<{ quantity: number }>)[0].quantity).toBe(2);
+    expect(updated.subtotalMinor).toBe(10000);
+    expect(updated.taxMinor).toBe(500);
+    expect(updated.totalMinor).toBe(10500);
+    expect(updated.createdAt).toBe('2026-11-26T10:00:00.000Z');
+    const cancellations = updated.itemCancellations as Array<{ cancelledQuantity: number; amountMinor: number; reason: string }>;
+    expect(cancellations).toHaveLength(1);
+    expect(cancellations[0]).toMatchObject({
+      cancelledQuantity: 1,
+      amountMinor: 10000,
+      reason: 'Customer changed their mind',
+    });
+    expect(fsMock.getDoc('restaurants/rest_a/tableSessions/session_edit_1')?.runningSubtotalMinor).toBe(10000);
+    expect(fsMock.getDoc('restaurants/rest_a/tableSessions/session_edit_1')?.activeOrderCount).toBe(1);
+    expect(fsMock.listSubcollection('restaurants/rest_a/posAuditLogs').map((entry) => entry.data.action))
+      .toContain('order_items_modified');
+  });
+
+  it('rejects order item modification after preparation has started', async () => {
+    const ownerIdToken = await createIdToken('owner_a', {
+      role: 'restaurant_owner',
+      restaurantId: 'rest_a',
+    });
+    const appCheckToken = await createAppCheckToken();
+    fsMock.seed('restaurants/rest_a/tableSessions/session_locked_1', {
+      id: 'session_locked_1',
+      restaurantId: 'rest_a',
+      status: 'open',
+      activeBillId: null,
+      activeOrderCount: 1,
+      runningSubtotalMinor: 20000,
+    });
+    fsMock.seed('restaurants/rest_a/orders/order_locked_1', {
+      id: 'order_locked_1',
+      restaurantId: 'rest_a',
+      tableSessionId: 'session_locked_1',
+      status: 'preparing',
+      billId: null,
+      items: [{ menuItemId: 'item_chai', name: 'Masala Chai', unitPriceMinor: 10000, quantity: 2 }],
+      subtotalMinor: 20000,
+      taxMinor: 1000,
+      totalMinor: 21000,
+    });
+    const res = await orderApiWorker.fetch(
+      new Request('https://aurevo-order-api.poppinzz1618.workers.dev/pos/orders/modify', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Origin: ORIGIN_PROD,
+          Authorization: `Bearer ${ownerIdToken}`,
+          'X-Firebase-AppCheck': appCheckToken,
+        },
+        body: JSON.stringify({
+          restaurantId: 'rest_a',
+          orderId: 'order_locked_1',
+          items: [{ menuItemId: 'item_chai', quantity: 1 }],
+          reason: 'Customer changed their mind',
+        }),
+      }),
+      baseEnv
+    );
+    expect(res.status).toBe(412);
+    expect(fsMock.getDoc('restaurants/rest_a/orders/order_locked_1')?.subtotalMinor).toBe(20000);
+  });
+
 });

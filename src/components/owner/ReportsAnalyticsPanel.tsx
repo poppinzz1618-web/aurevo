@@ -34,6 +34,7 @@ export function ReportsAnalyticsPanel({ orders, categories, menuItems, currency 
   const report = useMemo(()=>{
     const rows=new Map<string,ItemTotals>();
     let orderCount=0,grossMinor=0,cancelledMinor=0,netMinor=0,orderedUnits=0,cancelledUnits=0;
+    const reasons=new Map<string,{units:number;amountMinor:number}>();
     const byDay=new Map<string,{orders:number;netMinor:number}>();
     for(const order of filtered){
       orderCount++;
@@ -41,7 +42,7 @@ export function ReportsAnalyticsPanel({ orders, categories, menuItems, currency 
       const original=order.originalItems?.length?order.originalItems:order.items;
       const cancellations=order.itemCancellations??[];
       const cancelledById=new Map<string,{qty:number;amount:number}>();
-      for(const cancellation of cancellations){const current=cancelledById.get(cancellation.menuItemId)??{qty:0,amount:0};current.qty+=cancellation.cancelledQuantity;current.amount+=cancellation.amountMinor;cancelledById.set(cancellation.menuItemId,current);}
+      for(const cancellation of cancellations){const current=cancelledById.get(cancellation.menuItemId)??{qty:0,amount:0};current.qty+=cancellation.cancelledQuantity;current.amount+=cancellation.amountMinor;cancelledById.set(cancellation.menuItemId,current);const reason=String(cancellation.reason||'Not specified');const summary=reasons.get(reason)??{units:0,amountMinor:0};summary.units+=cancellation.cancelledQuantity;summary.amountMinor+=cancellation.amountMinor;reasons.set(reason,summary);}
       for(const line of original){
         const menu=menuById.get(line.menuItemId); const categoryId=line.categoryId??menu?.categoryId??'uncategorized';
         const cancellation=cancelledById.get(line.menuItemId)??{qty:0,amount:0};
@@ -63,7 +64,7 @@ export function ReportsAnalyticsPanel({ orders, categories, menuItems, currency 
     const grouped=new Map<string,ItemTotals[]>();
     for(const row of rows.values()){const list=grouped.get(row.categoryId)??[];list.push(row);grouped.set(row.categoryId,list);}
     for(const list of grouped.values())list.sort((a,b)=>b.netMinor-a.netMinor);
-    return {orderCount,orderedUnits,cancelledUnits,grossMinor,cancelledMinor,netMinor,grouped,byDay:[...byDay.entries()].sort((a,b)=>a[0].localeCompare(b[0]))};
+    return {orderCount,orderedUnits,cancelledUnits,grossMinor,cancelledMinor,netMinor,grouped,reasons:[...reasons.entries()].sort((a,b)=>b[1].amountMinor-a[1].amountMinor),averageOrderMinor:orderCount?Math.round(netMinor/orderCount):0,byDay:[...byDay.entries()].sort((a,b)=>a[0].localeCompare(b[0]))};
   },[filtered,menuById]);
   const periodLabel=period==='daily'?'Daily':period==='weekly'?'Weekly':period==='monthly'?'Monthly':period==='custom'?'Custom range':'All time';
   return <section className="space-y-4">
@@ -74,9 +75,10 @@ export function ReportsAnalyticsPanel({ orders, categories, menuItems, currency 
     </div>
     <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
       {[['Orders',report.orderCount],['Ordered units',report.orderedUnits],['Cancelled units',report.cancelledUnits],['Net units',report.orderedUnits-report.cancelledUnits]].map(([label,value])=><div key={String(label)} className="rounded-xl border border-[#E2E8F0] bg-white p-4"><p className="text-xs text-[#617488]">{label}</p><p className="mt-1 text-2xl font-bold text-[#071D35]">{value}</p></div>)}
-      {[['Gross ordered',report.grossMinor],['Cancelled amount',report.cancelledMinor],['Net sales',report.netMinor]].map(([label,value])=><div key={String(label)} className="rounded-xl border border-[#E2E8F0] bg-white p-4"><p className="text-xs text-[#617488]">{label}</p><p className="mt-1 text-xl font-bold text-[#071D35]">{money(Number(value),currency)}</p></div>)}
+      {[['Gross ordered',report.grossMinor],['Cancelled amount',report.cancelledMinor],['Net sales',report.netMinor],['Average net order',report.averageOrderMinor]].map(([label,value])=><div key={String(label)} className="rounded-xl border border-[#E2E8F0] bg-white p-4"><p className="text-xs text-[#617488]">{label}</p><p className="mt-1 text-xl font-bold text-[#071D35]">{money(Number(value),currency)}</p></div>)}
     </div>
     {period!=='daily'&&period!=='all'&&<div className="rounded-xl border border-[#E2E8F0] bg-white p-4"><h3 className="mb-2 font-semibold">Day-wise summary</h3><div className="overflow-x-auto"><table className="w-full text-left text-sm"><thead><tr className="border-b text-xs text-[#617488]"><th className="py-2">Date</th><th>Orders</th><th>Net sales</th></tr></thead><tbody>{report.byDay.map(([day,value])=><tr key={day} className="border-b last:border-0"><td className="py-2">{day}</td><td>{value.orders}</td><td>{money(value.netMinor,currency)}</td></tr>)}</tbody></table></div></div>}
+    {report.reasons.length>0&&<div className="rounded-xl border border-[#E2E8F0] bg-white p-4"><h3 className="mb-2 font-semibold">Cancellation reasons</h3><div className="overflow-x-auto"><table className="w-full text-left text-sm"><thead><tr className="border-b text-xs text-[#617488]"><th className="py-2">Reason</th><th>Units cancelled</th><th>Cancelled amount</th></tr></thead><tbody>{report.reasons.map(([reason,value])=><tr key={reason} className="border-b last:border-0"><td className="py-2">{reason}</td><td>{value.units}</td><td className="text-red-700">{money(value.amountMinor,currency)}</td></tr>)}</tbody></table></div></div>}
     <div className="space-y-3">{[...report.grouped.entries()].sort((a,b)=>(categoryById.get(a[0])??'Uncategorized').localeCompare(categoryById.get(b[0])??'Uncategorized')).map(([categoryId,rows])=><div key={categoryId} className="rounded-xl border border-[#E2E8F0] bg-white p-4"><div className="mb-3 flex flex-wrap justify-between gap-2"><h3 className="font-semibold text-[#071D35]">{categoryById.get(categoryId)??'Uncategorized'}</h3><p className="text-sm font-semibold">{money(rows.reduce((sum,row)=>sum+row.netMinor,0),currency)} net sales</p></div><div className="overflow-x-auto"><table className="w-full min-w-[600px] text-left text-sm"><thead><tr className="border-b text-xs text-[#617488]"><th className="py-2">Item</th><th>Ordered</th><th>Cancelled</th><th>Net sold</th><th>Gross</th><th>Cancelled amount</th><th>Net sales</th></tr></thead><tbody>{rows.map(row=><tr key={row.name} className="border-b last:border-0"><td className="py-2 font-medium">{row.name}</td><td>{row.ordered}</td><td className="text-red-700">{row.cancelled}</td><td>{row.net}</td><td>{money(row.grossMinor,currency)}</td><td className="text-red-700">{money(row.cancelledMinor,currency)}</td><td className="font-semibold">{money(row.netMinor,currency)}</td></tr>)}</tbody></table></div></div>)}
     {report.grouped.size===0&&<div className="rounded-xl border border-[#E2E8F0] bg-white p-6 text-center text-sm text-[#617488]">No orders found for this reporting period.</div>}
   </section>;

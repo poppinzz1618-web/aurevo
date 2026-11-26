@@ -1,0 +1,62 @@
+name: Apply AUREVO PR6 sync archive
+
+on:
+  push:
+    branches:
+      - feature/spark-safe-order-backend
+    paths:
+      - aurevo-pr6-smart-pos-sync.zip
+      - .github/workflows/aurevo-pr6-sync.yml
+
+permissions:
+  contents: write
+
+concurrency:
+  group: aurevo-pr6-sync
+  cancel-in-progress: false
+
+jobs:
+  apply-sync:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout feature branch
+        uses: actions/checkout@v4
+        with:
+          ref: feature/spark-safe-order-backend
+          fetch-depth: 0
+      - name: Verify and extract uploaded archive
+        shell: bash
+        run: |
+          set -euo pipefail
+          test -s aurevo-pr6-smart-pos-sync.zip
+          mkdir -p /tmp/aurevo-pr6-sync
+          unzip -o aurevo-pr6-smart-pos-sync.zip -d /tmp/aurevo-pr6-sync
+          test -s /tmp/aurevo-pr6-sync/workers/order-api/src/index.ts
+          test -s /tmp/aurevo-pr6-sync/tests/posWorker.unit.test.ts
+      - name: Apply all archive files
+        shell: bash
+        run: |
+          set -euo pipefail
+          cp -p /tmp/aurevo-pr6-sync/workers/order-api/src/index.ts workers/order-api/src/index.ts
+          cp -p /tmp/aurevo-pr6-sync/workers/order-api/wrangler.toml workers/order-api/wrangler.toml
+          cp -p /tmp/aurevo-pr6-sync/workers/order-api/tsconfig.json workers/order-api/tsconfig.json
+          cp -p /tmp/aurevo-pr6-sync/workers/order-api/README.md workers/order-api/README.md
+          mkdir -p cloudflare-worker
+          cp -p /tmp/aurevo-pr6-sync/cloudflare-worker/pos-worker.ts cloudflare-worker/pos-worker.ts
+          cp -p /tmp/aurevo-pr6-sync/cloudflare-worker/wrangler.toml cloudflare-worker/wrangler.toml
+          cp -p /tmp/aurevo-pr6-sync/cloudflare-worker/README.md cloudflare-worker/README.md
+          cp -p /tmp/aurevo-pr6-sync/tests/posWorker.unit.test.ts tests/posWorker.unit.test.ts
+          cp -p /tmp/aurevo-pr6-sync/PR6_SYNC_README.md PR6_SYNC_README.md
+      - name: Commit synced files to feature branch
+        shell: bash
+        run: |
+          set -euo pipefail
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add workers/order-api/src/index.ts workers/order-api/wrangler.toml workers/order-api/tsconfig.json workers/order-api/README.md cloudflare-worker/pos-worker.ts cloudflare-worker/wrangler.toml cloudflare-worker/README.md tests/posWorker.unit.test.ts PR6_SYNC_README.md
+          if git diff --cached --quiet; then
+            echo "No file changes to commit."
+          else
+            git commit -m "Apply complete PR6 Smart POS sync archive"
+            git push origin HEAD:feature/spark-safe-order-backend
+          fi

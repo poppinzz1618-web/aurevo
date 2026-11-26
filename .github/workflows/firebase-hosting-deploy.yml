@@ -1,4 +1,4 @@
-name: Deploy to Firebase Hosting
+name: Deploy AUREVO to Firebase
 
 on:
   push:
@@ -11,12 +11,12 @@ permissions:
   id-token: write
 
 concurrency:
-  group: firebase-hosting-aurevo-50fac
+  group: firebase-production-aurevo-50fac
   cancel-in-progress: false
 
 jobs:
   build-and-deploy:
-    name: Build and Deploy Hosting (aurevo-50fac)
+    name: Build and Deploy AUREVO (aurevo-50fac)
     runs-on: ubuntu-latest
 
     steps:
@@ -36,7 +36,9 @@ jobs:
           VITE_FIREBASE_PROJECT_ID: ${{ secrets.VITE_FIREBASE_PROJECT_ID }}
           VITE_FIREBASE_STORAGE_BUCKET: ${{ secrets.VITE_FIREBASE_STORAGE_BUCKET }}
           VITE_FIREBASE_MESSAGING_SENDER_ID: ${{ secrets.VITE_FIREBASE_MESSAGING_SENDER_ID }}
-          VITE_FIREBASE_APP_ID: ${{ secrets.VITE_FIREBASE_APP_ID }}
+          VITE_FIREBASE_APP_ID: 1:752609462120:web:5f64a525fb1c3cb85ff8dd
+          VITE_FIREBASE_MEASUREMENT_ID: G-R0B6761CB0
+          VITE_AUREVO_ORDER_API_URL: https://aurevo-order-api.poppinzz1618.workers.dev
           VITE_FIREBASE_APPCHECK_SITE_KEY: ${{ secrets.VITE_FIREBASE_APPCHECK_SITE_KEY }}
           GCP_WORKLOAD_IDENTITY_PROVIDER: ${{ secrets.GCP_WORKLOAD_IDENTITY_PROVIDER }}
           GCP_SERVICE_ACCOUNT: ${{ secrets.GCP_SERVICE_ACCOUNT }}
@@ -48,7 +50,6 @@ jobs:
             VITE_FIREBASE_PROJECT_ID \
             VITE_FIREBASE_STORAGE_BUCKET \
             VITE_FIREBASE_MESSAGING_SENDER_ID \
-            VITE_FIREBASE_APP_ID \
             VITE_FIREBASE_APPCHECK_SITE_KEY \
             GCP_WORKLOAD_IDENTITY_PROVIDER \
             GCP_SERVICE_ACCOUNT; do
@@ -75,7 +76,9 @@ jobs:
           VITE_FIREBASE_PROJECT_ID: ${{ secrets.VITE_FIREBASE_PROJECT_ID }}
           VITE_FIREBASE_STORAGE_BUCKET: ${{ secrets.VITE_FIREBASE_STORAGE_BUCKET }}
           VITE_FIREBASE_MESSAGING_SENDER_ID: ${{ secrets.VITE_FIREBASE_MESSAGING_SENDER_ID }}
-          VITE_FIREBASE_APP_ID: ${{ secrets.VITE_FIREBASE_APP_ID }}
+          VITE_FIREBASE_APP_ID: 1:752609462120:web:5f64a525fb1c3cb85ff8dd
+          VITE_FIREBASE_MEASUREMENT_ID: G-R0B6761CB0
+          VITE_AUREVO_ORDER_API_URL: https://aurevo-order-api.poppinzz1618.workers.dev
           VITE_FIREBASE_APPCHECK_SITE_KEY: ${{ secrets.VITE_FIREBASE_APPCHECK_SITE_KEY }}
           VITE_FIREBASE_FUNCTIONS_REGION: asia-south1
           VITE_FIREBASE_USE_EMULATORS: 'false'
@@ -90,5 +93,5 @@ jobs:
       - name: Install Firebase CLI
         run: npm install --global firebase-tools@15
 
-      - name: Deploy static bundle to Firebase Hosting only
-        run: firebase deploy --only hosting --project aurevo-50fac --non-interactive
+      - name: Deploy Firebase Hosting, Firestore Rules and Indexes (Spark-safe)
+        run: firebase deploy --only hosting,firestore --project aurevo-50fac --non-interactive

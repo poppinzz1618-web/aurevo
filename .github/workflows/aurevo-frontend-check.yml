@@ -1,6 +1,8 @@
 name: AUREVO Frontend Type Check and Build
 
 on:
+  push:
+    branches: ['feature/**']
   pull_request:
     branches: [main]
     paths:

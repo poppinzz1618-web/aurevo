@@ -663,6 +663,10 @@ class RestTxSession {
         name: `${this.docBase}/${relPath}`,
         fields: encodeFields(data, this.nowIso),
       },
+      // Firestore REST updates replace the document unless an updateMask is supplied.
+      // Treat tx.update as a field-level patch so untouched fields (especially timestamps)
+      // survive while explicitly supplied nulls and values are still written.
+      updateMask: { fieldPaths: Object.keys(data) },
       currentDocument: updateTime ? { updateTime } : { exists: true },
     });
   }

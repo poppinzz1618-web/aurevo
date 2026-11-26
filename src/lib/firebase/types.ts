@@ -118,6 +118,10 @@ export interface Order {
   id: string;
   restaurantId: string;
   tableNumber: string;
+  tableId?: string;
+  tableSessionId?: string;
+  roundNumber?: number;
+  billId?: string | null;
   status: OrderStatus;
   items: OrderLineItem[];
   /** Immutable first-accepted item snapshot retained for cancellation reporting. */

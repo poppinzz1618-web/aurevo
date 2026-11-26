@@ -541,18 +541,28 @@ class RestFirestoreTxAdapter {
   }
 
   async listCollection(relPath: string): Promise<Array<{ id: string; data: Record<string, unknown> }>> {
-    const res = await fetch(`${this.apiBase}/${relPath}?pageSize=100`, {
-      headers: { Authorization: `Bearer ${this.accessToken}` },
-    });
-    if (!res.ok) throw new ApiError(502, 'unavailable', `Unable to list ${relPath}.`);
-    const payload = (await res.json()) as {
-      documents?: Array<{ name: string; fields?: Record<string, FirestoreValue> }>;
-    };
-    return (payload.documents ?? []).map((document) => {
-      const data: Record<string, unknown> = {};
-      for (const [key, value] of Object.entries(document.fields ?? {})) data[key] = decodeValue(value);
-      return { id: document.name.split('/').pop() || '', data };
-    });
+    const all: Array<{ id: string; data: Record<string, unknown> }> = [];
+    let pageToken = '';
+    for (let page = 0; page < 20; page += 1) {
+      const query = new URLSearchParams({ pageSize: '100' });
+      if (pageToken) query.set('pageToken', pageToken);
+      const res = await fetch(`${this.apiBase}/${relPath}?${query.toString()}`, {
+        headers: { Authorization: `Bearer ${this.accessToken}` },
+      });
+      if (!res.ok) throw new ApiError(502, 'unavailable', `Unable to list ${relPath}.`);
+      const payload = (await res.json()) as {
+        documents?: Array<{ name: string; fields?: Record<string, FirestoreValue> }>;
+        nextPageToken?: string;
+      };
+      for (const document of payload.documents ?? []) {
+        const data: Record<string, unknown> = {};
+        for (const [key, value] of Object.entries(document.fields ?? {})) data[key] = decodeValue(value);
+        all.push({ id: document.name.split('/').pop() || '', data });
+      }
+      pageToken = payload.nextPageToken || '';
+      if (!pageToken) break;
+    }
+    return all;
   }
 
   async runTransaction<T>(fn: (tx: RestTxSession) => Promise<T>): Promise<T> {

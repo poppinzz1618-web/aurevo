@@ -45,7 +45,7 @@ export async function loadOwnerWorkspace(restaurantId: string): Promise<OwnerWor
   };
 }
 
-export async function saveOwnerProfile(restaurantId: string, patch: Partial<Pick<RestaurantProfile, 'name'|'description'|'address'|'phone'|'openingHours'|'currency'|'timezone'|'logoUrl'|'coverImageUrl'>>): Promise<void> {
+export async function saveOwnerProfile(restaurantId: string, patch: Partial<Pick<RestaurantProfile, 'name'|'description'|'address'|'phone'|'openingHours'|'currency'|'timezone'|'logoUrl'|'coverImageUrl'|'gstin'|'legalBusinessName'|'gstAddress'|'businessState'|'businessStateCode'>>): Promise<void> {
   await updateDoc(doc(dbForOwner(), tenantPaths.restaurantDoc(restaurantId)), { ...patch, updatedAt: serverTimestamp() });
 }
 

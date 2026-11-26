@@ -43,7 +43,7 @@ export function ReportsAnalyticsPanel({ orders, categories, menuItems, currency 
       const cancelledById=new Map<string,{qty:number;amount:number}>();
       for(const cancellation of cancellations){const current=cancelledById.get(cancellation.menuItemId)??{qty:0,amount:0};current.qty+=cancellation.cancelledQuantity;current.amount+=cancellation.amountMinor;cancelledById.set(cancellation.menuItemId,current);}
       for(const line of original){
-        const menu=menuById.get(line.menuItemId); const categoryId=menu?.categoryId??'uncategorized';
+        const menu=menuById.get(line.menuItemId); const categoryId=line.categoryId??menu?.categoryId??'uncategorized';
         const cancellation=cancelledById.get(line.menuItemId)??{qty:0,amount:0};
         const wholeOrderCancelled=order.status==='cancelled'&&!cancellations.length;
         const cancelledQty=wholeOrderCancelled?line.quantity:Math.min(line.quantity,cancellation.qty);

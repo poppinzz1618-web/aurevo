@@ -2564,7 +2564,7 @@ export default {
               throw new ApiError(
                 412,
                 'failed-precondition',
-                'Generate and settle consolidated bill first.'
+                'Generate the consolidated bill before releasing this table.'
               );
             }
             const bSnap = await tx.get(
@@ -2576,14 +2576,12 @@ export default {
               bData.restaurantId !== restaurantId ||
               bData.tableSessionId !== sessionId ||
               bData.status === 'voided' ||
-              bData.paymentStatus !== 'paid' ||
-              bData.balanceDueMinor !== 0 ||
-              Number(bData.paidMinor || 0) < Number(bData.totalMinor || 0)
+              Number(bData.printCount || 0) < 1
             ) {
               throw new ApiError(
                 412,
                 'failed-precondition',
-                'Cannot close table session until full payment is confirmed.'
+                'Print the final consolidated bill before releasing this table.'
               );
             }
           }

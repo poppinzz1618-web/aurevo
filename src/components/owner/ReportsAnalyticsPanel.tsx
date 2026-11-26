@@ -1,9 +1,16 @@
 import { useMemo, useState } from 'react';
 import type { MenuCategory, MenuItem, Order } from '../../lib/firebase/types';
 
-type Period = 'daily' | 'weekly' | 'monthly' | 'custom' | 'all';
+type Period = 'today' | 'yesterday' | 'week' | 'month' | 'custom' | 'all';
+type CancellationFilter = 'all' | 'with' | 'without';
 interface Props { orders: Order[]; categories: MenuCategory[]; menuItems: MenuItem[]; currency: string; }
-interface ItemTotals { name: string; categoryId: string; ordered: number; cancelled: number; net: number; grossMinor: number; cancelledMinor: number; netMinor: number; }
+interface ItemTotals {
+  id: string; name: string; categoryId: string; ordered: number; cancelled: number; net: number;
+  grossMinor: number; cancelledMinor: number; netMinor: number;
+  orderIds: Set<string>;
+  reasons: Map<string, { units: number; amountMinor: number }>;
+  days: Map<string, { orderIds: Set<string>; netMinor: number }>;
+}
 const dateKey = (value: unknown) => {
   if (!value) return '';
   const date = typeof (value as {toDate?:()=>Date}).toDate === 'function'
@@ -15,71 +22,180 @@ const dateKey = (value: unknown) => {
 const todayKey = () => dateKey(new Date());
 const money = (minor:number,currency:string) => new Intl.NumberFormat('en-IN',{style:'currency',currency}).format(minor/100);
 const shiftDay = (key:string,days:number) => { const d=new Date(key+'T00:00:00Z'); d.setUTCDate(d.getUTCDate()+days); return d.toISOString().slice(0,10); };
+const fieldClass = 'min-h-[42px] rounded-lg border border-[#D7E0E8] bg-white px-3 py-2 text-sm text-[#071D35]';
 
 export function ReportsAnalyticsPanel({ orders, categories, menuItems, currency }: Props) {
-  const [period,setPeriod] = useState<Period>('daily');
+  const [period,setPeriod] = useState<Period>('today');
   const [from,setFrom] = useState(todayKey());
   const [to,setTo] = useState(todayKey());
+  const [categoryId,setCategoryId] = useState('all');
+  const [itemId,setItemId] = useState('all');
+  const [minQty,setMinQty] = useState('');
+  const [maxQty,setMaxQty] = useState('');
+  const [cancellation,setCancellation] = useState<CancellationFilter>('all');
   const categoryById = useMemo(()=>new Map(categories.map(c=>[c.id,c.name])),[categories]);
   const menuById = useMemo(()=>new Map(menuItems.map(i=>[i.id,i])),[menuItems]);
   const bounds = useMemo(()=>{
     const today=todayKey();
-    if(period==='daily') return {from:today,to:today};
-    if(period==='weekly') { const weekday=new Date(today+'T00:00:00Z').getUTCDay(); const monday=shiftDay(today,-((weekday+6)%7)); return {from:monday,to:today}; }
-    if(period==='monthly') return {from:today.slice(0,7)+'-01',to:today};
+    if(period==='today') return {from:today,to:today};
+    if(period==='yesterday') { const yesterday=shiftDay(today,-1); return {from:yesterday,to:yesterday}; }
+    if(period==='week') { const weekday=new Date(today+'T00:00:00Z').getUTCDay(); return {from:shiftDay(today,-((weekday+6)%7)),to:today}; }
+    if(period==='month') return {from:today.slice(0,7)+'-01',to:today};
     if(period==='custom') return {from,to};
     return {from:'0000-01-01',to:'9999-12-31'};
   },[period,from,to]);
-  const filtered = useMemo(()=>orders.filter(o=>{const key=dateKey(o.createdAt);return key && key>=bounds.from && key<=bounds.to;}),[orders,bounds]);
+  const dateFilteredOrders = useMemo(()=>orders.filter(o=>{const key=dateKey(o.createdAt);return key && key>=bounds.from && key<=bounds.to;}),[orders,bounds]);
+  const categoryItems = useMemo(()=>categoryId==='all'?menuItems:menuItems.filter(item=>item.categoryId===categoryId),[categoryId,menuItems]);
   const report = useMemo(()=>{
     const rows=new Map<string,ItemTotals>();
-    let orderCount=0,grossMinor=0,cancelledMinor=0,netMinor=0,orderedUnits=0,cancelledUnits=0;
-    const reasons=new Map<string,{units:number;amountMinor:number}>();
-    const byDay=new Map<string,{orders:number;netMinor:number}>();
-    for(const order of filtered){
-      orderCount++;
-      const day=dateKey(order.createdAt); const daily=byDay.get(day)??{orders:0,netMinor:0}; daily.orders++; byDay.set(day,daily);
+    for(const order of dateFilteredOrders){
+      const day=dateKey(order.createdAt);
       const original=order.originalItems?.length?order.originalItems:order.items;
       const cancellations=order.itemCancellations??[];
-      const cancelledById=new Map<string,{qty:number;amount:number}>();
-      for(const cancellation of cancellations){const current=cancelledById.get(cancellation.menuItemId)??{qty:0,amount:0};current.qty+=cancellation.cancelledQuantity;current.amount+=cancellation.amountMinor;cancelledById.set(cancellation.menuItemId,current);const reason=String(cancellation.reason||'Not specified');const summary=reasons.get(reason)??{units:0,amountMinor:0};summary.units+=cancellation.cancelledQuantity;summary.amountMinor+=cancellation.amountMinor;reasons.set(reason,summary);}
+      const cancelledById=new Map<string,{qty:number;amount:number;reasons:Array<{reason:string;qty:number;amount:number}>}>();
+      for(const entry of cancellations){
+        const current=cancelledById.get(entry.menuItemId)??{qty:0,amount:0,reasons:[]};
+        current.qty+=entry.cancelledQuantity;
+        current.amount+=Number.isFinite(entry.amountMinor)?entry.amountMinor:entry.cancelledQuantity*entry.unitPriceMinor;
+        current.reasons.push({reason:String(entry.reason||'Not specified'),qty:entry.cancelledQuantity,amount:Number.isFinite(entry.amountMinor)?entry.amountMinor:entry.cancelledQuantity*entry.unitPriceMinor});
+        cancelledById.set(entry.menuItemId,current);
+      }
+      const originalById=new Map<string,typeof original[number]>();
       for(const line of original){
-        const menu=menuById.get(line.menuItemId); const categoryId=line.categoryId??menu?.categoryId??'uncategorized';
-        const cancellation=cancelledById.get(line.menuItemId)??{qty:0,amount:0};
+        const current=originalById.get(line.menuItemId);
+        if(current) current.quantity+=line.quantity;
+        else originalById.set(line.menuItemId,{...line});
+      }
+      const activeById=new Map<string,number>();
+      for(const line of order.items) activeById.set(line.menuItemId,(activeById.get(line.menuItemId)??0)+line.quantity);
+      for(const line of originalById.values()){
+        const menu=menuById.get(line.menuItemId);
+        const resolvedCategoryId=line.categoryId??menu?.categoryId??'uncategorized';
+        const cancellationData=cancelledById.get(line.menuItemId)??{qty:0,amount:0,reasons:[]};
         const wholeOrderCancelled=order.status==='cancelled'&&!cancellations.length;
-        const cancelledQty=wholeOrderCancelled?line.quantity:Math.min(line.quantity,cancellation.qty);
-        const activeLine=order.items.find(item=>item.menuItemId===line.menuItemId);
-        const netQty=wholeOrderCancelled?0:(activeLine?.quantity??Math.max(0,line.quantity-cancelledQty));
+        const cancelledQty=wholeOrderCancelled?line.quantity:Math.min(line.quantity,cancellationData.qty);
+        const netQty=wholeOrderCancelled?0:(activeById.has(line.menuItemId)?activeById.get(line.menuItemId)!:Math.max(0,line.quantity-cancelledQty));
         const gross=line.quantity*line.unitPriceMinor;
-        const cancelled=wholeOrderCancelled?gross:(cancellation.amount||cancelledQty*line.unitPriceMinor);
-        const net=netQty*line.unitPriceMinor;
-        const key=line.menuItemId;
-        const row=rows.get(key)??{name:line.name,categoryId,ordered:0,cancelled:0,net:0,grossMinor:0,cancelledMinor:0,netMinor:0};
-        row.ordered+=line.quantity;row.cancelled+=cancelledQty;row.net+=netQty;row.grossMinor+=gross;row.cancelledMinor+=cancelled;row.netMinor+=net;
-        rows.set(key,row);
-        orderedUnits+=line.quantity;cancelledUnits+=cancelledQty;grossMinor+=gross;cancelledMinor+=cancelled;netMinor+=net;
-        daily.netMinor+=net;byDay.set(day,daily);
+        const cancelledAmount=wholeOrderCancelled?gross:Math.min(gross,cancellationData.amount||cancelledQty*line.unitPriceMinor);
+        const netAmount=Math.max(0,gross-cancelledAmount);
+        const row=rows.get(line.menuItemId)??{
+          id:line.menuItemId,name:line.name,categoryId:resolvedCategoryId,ordered:0,cancelled:0,net:0,
+          grossMinor:0,cancelledMinor:0,netMinor:0,orderIds:new Set<string>(),
+          reasons:new Map<string,{units:number;amountMinor:number}>(),
+          days:new Map<string,{orderIds:Set<string>;netMinor:number}>(),
+        };
+        row.ordered+=line.quantity;row.cancelled+=cancelledQty;row.net+=netQty;
+        row.grossMinor+=gross;row.cancelledMinor+=cancelledAmount;row.netMinor+=netAmount;
+        row.orderIds.add(order.id);
+        const daily=row.days.get(day)??{orderIds:new Set<string>(),netMinor:0};
+        daily.orderIds.add(order.id);daily.netMinor+=netAmount;row.days.set(day,daily);
+        for(const reasonEntry of cancellationData.reasons){
+          const reason=row.reasons.get(reasonEntry.reason)??{units:0,amountMinor:0};
+          reason.units+=reasonEntry.qty;reason.amountMinor+=reasonEntry.amount;row.reasons.set(reasonEntry.reason,reason);
+        }
+        if(wholeOrderCancelled&&!cancellationData.reasons.length){
+          const reason=row.reasons.get('Order cancelled')??{units:0,amountMinor:0};
+          reason.units+=line.quantity;reason.amountMinor+=gross;row.reasons.set('Order cancelled',reason);
+        }
+        rows.set(line.menuItemId,row);
       }
     }
+    const visibleRows=[...rows.values()].filter(row=>{
+      if(categoryId!=='all'&&row.categoryId!==categoryId) return false;
+      if(itemId!=='all'&&row.id!==itemId) return false;
+      if(cancellation==='with'&&row.cancelled===0) return false;
+      if(cancellation==='without'&&row.cancelled>0) return false;
+      if(minQty!==''&&row.net<Number(minQty)) return false;
+      if(maxQty!==''&&row.net>Number(maxQty)) return false;
+      return true;
+    }).sort((a,b)=>b.netMinor-a.netMinor);
     const grouped=new Map<string,ItemTotals[]>();
-    for(const row of rows.values()){const list=grouped.get(row.categoryId)??[];list.push(row);grouped.set(row.categoryId,list);}
-    for(const list of grouped.values())list.sort((a,b)=>b.netMinor-a.netMinor);
-    return {orderCount,orderedUnits,cancelledUnits,grossMinor,cancelledMinor,netMinor,grouped,reasons:[...reasons.entries()].sort((a,b)=>b[1].amountMinor-a[1].amountMinor),averageOrderMinor:orderCount?Math.round(netMinor/orderCount):0,byDay:[...byDay.entries()].sort((a,b)=>a[0].localeCompare(b[0]))};
-  },[filtered,menuById]);
-  const periodLabel=period==='daily'?'Daily':period==='weekly'?'Weekly':period==='monthly'?'Monthly':period==='custom'?'Custom range':'All time';
+    const orderIds=new Set<string>();
+    const reasons=new Map<string,{units:number;amountMinor:number}>();
+    const days=new Map<string,{orderIds:Set<string>;netMinor:number}>();
+    let orderedUnits=0,cancelledUnits=0,grossMinor=0,cancelledMinor=0,netMinor=0;
+    for(const row of visibleRows){
+      const group=grouped.get(row.categoryId)??[];group.push(row);grouped.set(row.categoryId,group);
+      row.orderIds.forEach(id=>orderIds.add(id));
+      orderedUnits+=row.ordered;cancelledUnits+=row.cancelled;grossMinor+=row.grossMinor;cancelledMinor+=row.cancelledMinor;netMinor+=row.netMinor;
+      for(const [reason,value] of row.reasons){const current=reasons.get(reason)??{units:0,amountMinor:0};current.units+=value.units;current.amountMinor+=value.amountMinor;reasons.set(reason,current);}
+      for(const [day,value] of row.days){const current=days.get(day)??{orderIds:new Set<string>(),netMinor:0};value.orderIds.forEach(id=>current.orderIds.add(id));current.netMinor+=value.netMinor;days.set(day,current);}
+    }
+    return {
+      rows:visibleRows,grouped,orderCount:orderIds.size,orderedUnits,cancelledUnits,netUnits:orderedUnits-cancelledUnits,
+      grossMinor,cancelledMinor,netMinor,averageOrderMinor:orderIds.size?Math.round(netMinor/orderIds.size):0,
+      reasons:[...reasons.entries()].sort((a,b)=>b[1].amountMinor-a[1].amountMinor),
+      byDay:[...days.entries()].sort((a,b)=>a[0].localeCompare(b[0])).map(([day,value])=>({day,orders:value.orderIds.size,netMinor:value.netMinor})),
+    };
+  },[dateFilteredOrders,menuById,categoryId,itemId,cancellation,minQty,maxQty]);
+  const clearFilters=()=>{
+    setPeriod('today');setFrom(todayKey());setTo(todayKey());setCategoryId('all');setItemId('all');
+    setMinQty('');setMaxQty('');setCancellation('all');
+  };
+  const periodLabel=period==='today'?'Today':period==='yesterday'?'Yesterday':period==='week'?'This week':period==='month'?'This month':period==='custom'?'Custom date range':'All time';
   return <section className="space-y-4">
-    <div className="rounded-xl border border-[#E2E8F0] bg-white p-4 shadow-sm">
-      <div className="flex flex-wrap items-center justify-between gap-3"><div><h2 className="font-semibold text-[#071D35]">Reports & Analytics</h2><p className="text-xs text-[#617488]">Category-wise and item-wise sales · India Standard Time</p></div><select className="rounded-lg border px-3 py-2 text-sm" value={period} onChange={e=>setPeriod(e.target.value as Period)}><option value="daily">Daily</option><option value="weekly">Weekly</option><option value="monthly">Monthly</option><option value="custom">Custom date range</option><option value="all">All time</option></select></div>
-      {period==='custom'&&<div className="mt-3 flex flex-wrap gap-3"><label className="text-xs">From<input type="date" className="mt-1 block rounded-lg border px-3 py-2 text-sm" value={from} onChange={e=>setFrom(e.target.value)}/></label><label className="text-xs">To<input type="date" min={from} className="mt-1 block rounded-lg border px-3 py-2 text-sm" value={to} onChange={e=>setTo(e.target.value)}/></label></div>}
-      <p className="mt-3 text-xs text-[#617488]">{periodLabel} · {bounds.from} to {bounds.to}</p>
+    <div className="rounded-xl border border-[#E2E8F0] bg-white p-4 shadow-sm space-y-4">
+      <div className="flex flex-wrap items-start justify-between gap-3">
+        <div><h2 className="font-semibold text-[#071D35]">Reports & Analytics</h2><p className="text-xs text-[#617488]">Live order data · Category-wise and item-wise performance · India Standard Time</p></div>
+        <button type="button" onClick={clearFilters} className="min-h-[40px] rounded-lg border border-[#D7E0E8] px-3 py-2 text-xs font-semibold text-[#3D5268] hover:bg-[#F7F9FB]">Clear All Filters</button>
+      </div>
+      <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+        <label className="space-y-1 text-xs font-medium text-[#3D5268]">Date range
+          <select className={fieldClass+' block w-full'} value={period} onChange={e=>setPeriod(e.target.value as Period)}>
+            <option value="today">Today</option><option value="yesterday">Yesterday</option><option value="week">This Week</option><option value="month">This Month</option><option value="custom">Custom date range</option><option value="all">All time</option>
+          </select>
+        </label>
+        <label className="space-y-1 text-xs font-medium text-[#3D5268]">Category
+          <select className={fieldClass+' block w-full'} value={categoryId} onChange={e=>{setCategoryId(e.target.value);setItemId('all');}}>
+            <option value="all">All Categories</option>
+            {categories.map(category=><option key={category.id} value={category.id}>{category.name}</option>)}
+          </select>
+        </label>
+        <label className="space-y-1 text-xs font-medium text-[#3D5268]">Item
+          <select className={fieldClass+' block w-full'} value={itemId} onChange={e=>setItemId(e.target.value)}>
+            <option value="all">All Items</option>
+            {categoryItems.map(item=><option key={item.id} value={item.id}>{item.name}</option>)}
+          </select>
+        </label>
+        {period==='custom'&&<div className="grid grid-cols-2 gap-2 sm:col-span-2 lg:col-span-1">
+          <label className="space-y-1 text-xs font-medium text-[#3D5268]">From<input type="date" className={fieldClass+' block w-full'} value={from} onChange={e=>setFrom(e.target.value)}/></label>
+          <label className="space-y-1 text-xs font-medium text-[#3D5268]">To<input type="date" min={from} className={fieldClass+' block w-full'} value={to} onChange={e=>setTo(e.target.value)}/></label>
+        </div>}
+        <label className="space-y-1 text-xs font-medium text-[#3D5268]">Cancellation
+          <select className={fieldClass+' block w-full'} value={cancellation} onChange={e=>setCancellation(e.target.value as CancellationFilter)}>
+            <option value="all">All Items</option><option value="with">Cancelled Items Only</option><option value="without">Items Without Cancellation</option>
+          </select>
+        </label>
+        <div className="space-y-1 text-xs font-medium text-[#3D5268]">
+          <span>Net sold quantity</span>
+          <div className="grid grid-cols-2 gap-2">
+            <input aria-label="Minimum net sold quantity" type="number" min="0" className={fieldClass+' w-full'} placeholder="Min qty" value={minQty} onChange={e=>setMinQty(e.target.value)}/>
+            <input aria-label="Maximum net sold quantity" type="number" min="0" className={fieldClass+' w-full'} placeholder="Max qty" value={maxQty} onChange={e=>setMaxQty(e.target.value)}/>
+          </div>
+        </div>
+      </div>
+      <p className="text-xs text-[#617488]">{periodLabel} · {bounds.from} to {bounds.to} · {report.rows.length} item rows match the selected filters.</p>
     </div>
     <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
-      {[['Orders',report.orderCount],['Ordered units',report.orderedUnits],['Cancelled units',report.cancelledUnits],['Net units',report.orderedUnits-report.cancelledUnits]].map(([label,value])=><div key={String(label)} className="rounded-xl border border-[#E2E8F0] bg-white p-4"><p className="text-xs text-[#617488]">{label}</p><p className="mt-1 text-2xl font-bold text-[#071D35]">{value}</p></div>)}
-      {[['Gross ordered',report.grossMinor],['Cancelled amount',report.cancelledMinor],['Net sales',report.netMinor],['Average net order',report.averageOrderMinor]].map(([label,value])=><div key={String(label)} className="rounded-xl border border-[#E2E8F0] bg-white p-4"><p className="text-xs text-[#617488]">{label}</p><p className="mt-1 text-xl font-bold text-[#071D35]">{money(Number(value),currency)}</p></div>)}
+      {[['Orders',report.orderCount],['Ordered quantity',report.orderedUnits],['Cancelled quantity',report.cancelledUnits],['Net sold quantity',report.netUnits]].map(([label,value])=><div key={String(label)} className="rounded-xl border border-[#E2E8F0] bg-white p-4"><p className="text-xs text-[#617488]">{label}</p><p className="mt-1 text-2xl font-bold text-[#071D35]">{value}</p></div>)}
+      {[['Gross sales',report.grossMinor],['Cancelled amount',report.cancelledMinor],['Total Sales (Net)',report.netMinor],['Average net order',report.averageOrderMinor]].map(([label,value])=><div key={String(label)} className="rounded-xl border border-[#E2E8F0] bg-white p-4"><p className="text-xs text-[#617488]">{label}</p><p className="mt-1 text-xl font-bold text-[#071D35]">{money(Number(value),currency)}</p></div>)}
     </div>
-    {period!=='daily'&&period!=='all'&&<div className="rounded-xl border border-[#E2E8F0] bg-white p-4"><h3 className="mb-2 font-semibold">Day-wise summary</h3><div className="overflow-x-auto"><table className="w-full text-left text-sm"><thead><tr className="border-b text-xs text-[#617488]"><th className="py-2">Date</th><th>Orders</th><th>Net sales</th></tr></thead><tbody>{report.byDay.map(([day,value])=><tr key={day} className="border-b last:border-0"><td className="py-2">{day}</td><td>{value.orders}</td><td>{money(value.netMinor,currency)}</td></tr>)}</tbody></table></div></div>}
+    {report.byDay.length>1&&<div className="rounded-xl border border-[#E2E8F0] bg-white p-4"><h3 className="mb-2 font-semibold">Day-wise summary</h3><div className="overflow-x-auto"><table className="w-full text-left text-sm"><thead><tr className="border-b text-xs text-[#617488]"><th className="py-2">Date</th><th>Orders</th><th>Total Sales</th></tr></thead><tbody>{report.byDay.map(day=><tr key={day.day} className="border-b last:border-0"><td className="py-2">{day.day}</td><td>{day.orders}</td><td>{money(day.netMinor,currency)}</td></tr>)}</tbody></table></div></div>}
     {report.reasons.length>0&&<div className="rounded-xl border border-[#E2E8F0] bg-white p-4"><h3 className="mb-2 font-semibold">Cancellation reasons</h3><div className="overflow-x-auto"><table className="w-full text-left text-sm"><thead><tr className="border-b text-xs text-[#617488]"><th className="py-2">Reason</th><th>Units cancelled</th><th>Cancelled amount</th></tr></thead><tbody>{report.reasons.map(([reason,value])=><tr key={reason} className="border-b last:border-0"><td className="py-2">{reason}</td><td>{value.units}</td><td className="text-red-700">{money(value.amountMinor,currency)}</td></tr>)}</tbody></table></div></div>}
-    <div className="space-y-3">{[...report.grouped.entries()].sort((a,b)=>(categoryById.get(a[0])??'Uncategorized').localeCompare(categoryById.get(b[0])??'Uncategorized')).map(([categoryId,rows])=><div key={categoryId} className="rounded-xl border border-[#E2E8F0] bg-white p-4"><div className="mb-3 flex flex-wrap justify-between gap-2"><h3 className="font-semibold text-[#071D35]">{categoryById.get(categoryId)??'Uncategorized'}</h3><p className="text-sm font-semibold">{money(rows.reduce((sum,row)=>sum+row.netMinor,0),currency)} net sales</p></div><div className="overflow-x-auto"><table className="w-full min-w-[600px] text-left text-sm"><thead><tr className="border-b text-xs text-[#617488]"><th className="py-2">Item</th><th>Ordered</th><th>Cancelled</th><th>Net sold</th><th>Gross</th><th>Cancelled amount</th><th>Net sales</th></tr></thead><tbody>{rows.map(row=><tr key={row.name} className="border-b last:border-0"><td className="py-2 font-medium">{row.name}</td><td>{row.ordered}</td><td className="text-red-700">{row.cancelled}</td><td>{row.net}</td><td>{money(row.grossMinor,currency)}</td><td className="text-red-700">{money(row.cancelledMinor,currency)}</td><td className="font-semibold">{money(row.netMinor,currency)}</td></tr>)}</tbody></table></div></div>)}</div>
-    {report.grouped.size===0&&<div className="rounded-xl border border-[#E2E8F0] bg-white p-6 text-center text-sm text-[#617488]">No orders found for this reporting period.</div>}
+    <div className="space-y-3">
+      {[...report.grouped.entries()].sort((a,b)=>(categoryById.get(a[0])??'Uncategorized').localeCompare(categoryById.get(b[0])??'Uncategorized')).map(([id,rows])=>{
+        const gross=rows.reduce((sum,row)=>sum+row.grossMinor,0);
+        const cancelled=rows.reduce((sum,row)=>sum+row.cancelledMinor,0);
+        const net=rows.reduce((sum,row)=>sum+row.netMinor,0);
+        return <div key={id} className="rounded-xl border border-[#E2E8F0] bg-white p-4">
+          <div className="mb-3 flex flex-wrap justify-between gap-2"><h3 className="font-semibold text-[#071D35]">{categoryById.get(id)??'Uncategorized'}</h3><p className="text-sm font-semibold">{money(net,currency)} Total Sales</p></div>
+          <div className="overflow-x-auto"><table className="w-full min-w-[680px] text-left text-sm"><thead><tr className="border-b text-xs text-[#617488]"><th className="py-2">Item</th><th>Ordered</th><th>Cancelled</th><th>Net sold</th><th>Gross</th><th>Cancelled amount</th><th>Total Sales</th></tr></thead><tbody>
+            {rows.map(row=><tr key={row.id} className="border-b last:border-0"><td className="py-2 font-medium">{row.name}</td><td>{row.ordered}</td><td className="text-red-700">{row.cancelled}</td><td>{row.net}</td><td>{money(row.grossMinor,currency)}</td><td className="text-red-700">{money(row.cancelledMinor,currency)}</td><td className="font-semibold">{money(row.netMinor,currency)}</td></tr>)}
+            <tr className="border-t-2 font-semibold"><td className="py-2">Category total</td><td>{rows.reduce((s,r)=>s+r.ordered,0)}</td><td className="text-red-700">{rows.reduce((s,r)=>s+r.cancelled,0)}</td><td>{rows.reduce((s,r)=>s+r.net,0)}</td><td>{money(gross,currency)}</td><td className="text-red-700">{money(cancelled,currency)}</td><td>{money(net,currency)}</td></tr>
+          </tbody></table></div>
+        </div>;
+      })}
+    </div>
+    {report.rows.length===0&&<div className="rounded-xl border border-[#E2E8F0] bg-white p-6 text-center text-sm text-[#617488]">No orders or items match the selected filters.</div>}
   </section>;
 }

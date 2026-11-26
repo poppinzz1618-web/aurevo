@@ -124,3 +124,42 @@ export async function modifyOwnerOrderItems(
 export async function createOwnerSupportTicket(restaurantId: string, uid: string, subject: string): Promise<void> {
   const ref = doc(collection(dbForOwner(), 'supportTickets')); await setDoc(ref, { id: ref.id, restaurantId, submittedByUid: uid, subject: subject.trim(), status: 'open', priority: 'normal', createdAt: serverTimestamp(), updatedAt: serverTimestamp() });
 }
+
+
+export interface OwnerPosWorkspace {
+  tables: Array<Record<string, unknown> & { id: string; tableNumber: string; label?: string; active?: boolean; occupancyStatus?: string; activeSessionId?: string | null }>;
+  sessions: Array<Record<string, unknown> & { id: string; tableId: string; tableNumber: string; status: string; orderIds?: string[]; activeBillId?: string | null }>;
+  bills: Array<Record<string, unknown> & { id: string; billNumber: string; tableSessionId: string; totalMinor: number; currency: string; lineItems?: Array<{ name: string; quantity: number; unitPriceMinor: number; amountMinor?: number }> }>;
+  orders: Order[];
+}
+
+export async function callOwnerPosApi<T = Record<string, unknown>>(
+  restaurantId: string,
+  path: string,
+  payload: Record<string, unknown> = {},
+): Promise<T> {
+  const services = getFirebaseServices();
+  const user = services?.auth.currentUser;
+  if (!services || !user) throw new Error('Sign in as a restaurant owner first.');
+  const apiUrl = (import.meta.env as ImportMetaEnv & { VITE_AUREVO_ORDER_API_URL?: string }).VITE_AUREVO_ORDER_API_URL?.trim();
+  if (!apiUrl) throw new Error('Secure AUREVO Order API is not configured.');
+  const appCheck = services.appCheck ?? ensureAppCheckInitialized(services.app);
+  if (!appCheck) throw new Error('Firebase App Check is not initialized.');
+  const [idToken, appCheckToken] = await Promise.all([user.getIdToken(), getToken(appCheck)]);
+  const response = await fetch(`${apiUrl.replace(/\/+$/, '')}${path}`, {
+    method: 'POST',
+    headers: {
+      Authorization: `Bearer ${idToken}`,
+      'X-Firebase-AppCheck': appCheckToken.token,
+      'Content-Type': 'application/json',
+    },
+    body: JSON.stringify({ restaurantId, ...payload }),
+  });
+  const result = await response.json().catch(() => ({})) as { error?: { message?: string } } & T;
+  if (!response.ok) throw new Error(result.error?.message || `AUREVO POS request failed (${response.status}).`);
+  return result;
+}
+
+export async function loadOwnerPosWorkspace(restaurantId: string): Promise<OwnerPosWorkspace> {
+  return callOwnerPosApi<OwnerPosWorkspace>(restaurantId, '/pos/workspace');
+}

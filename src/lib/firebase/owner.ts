@@ -127,7 +127,7 @@ export async function createOwnerSupportTicket(restaurantId: string, uid: string
 
 
 export interface OwnerPosWorkspace {
-  tables: Array<Record<string, unknown> & { id: string; tableNumber: string; label?: string; active?: boolean; occupancyStatus?: string; activeSessionId?: string | null }>;
+  tables: Array<Record<string, unknown> & { id: string; tableNumber: string; label?: string; seatCapacity?: number; active?: boolean; occupancyStatus?: string; activeSessionId?: string | null }>;
   sessions: Array<Record<string, unknown> & { id: string; tableId: string; tableNumber: string; status: string; orderIds?: string[]; activeBillId?: string | null }>;
   bills: Array<Record<string, unknown> & { id: string; billNumber: string; tableSessionId: string; totalMinor: number; currency: string; lineItems?: Array<{ name: string; quantity: number; unitPriceMinor: number; amountMinor?: number }> }>;
   orders: Order[];

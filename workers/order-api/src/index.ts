@@ -1303,6 +1303,7 @@ export default {
             subtotalMinor += catItem.priceMinor * entry.quantity;
             return {
               menuItemId: entry.menuItemId,
+              categoryId: catItem.categoryId,
               name: catItem.name,
               unitPriceMinor: catItem.priceMinor,
               quantity: entry.quantity,

@@ -540,6 +540,21 @@ class RestFirestoreTxAdapter {
     return { id: parts[parts.length - 1] };
   }
 
+  async listCollection(relPath: string): Promise<Array<{ id: string; data: Record<string, unknown> }>> {
+    const res = await fetch(`${this.apiBase}/${relPath}?pageSize=100`, {
+      headers: { Authorization: `Bearer ${this.accessToken}` },
+    });
+    if (!res.ok) throw new ApiError(502, 'unavailable', `Unable to list ${relPath}.`);
+    const payload = (await res.json()) as {
+      documents?: Array<{ name: string; fields?: Record<string, FirestoreValue> }>;
+    };
+    return (payload.documents ?? []).map((document) => {
+      const data: Record<string, unknown> = {};
+      for (const [key, value] of Object.entries(document.fields ?? {})) data[key] = decodeValue(value);
+      return { id: document.name.split('/').pop() || '', data };
+    });
+  }
+
   async runTransaction<T>(fn: (tx: RestTxSession) => Promise<T>): Promise<T> {
     for (let attempt = 0; attempt < 4; attempt += 1) {
       const beginRes = await fetch(`${this.apiBase}:beginTransaction`, {
@@ -1020,6 +1035,27 @@ export default {
       const body = (await request.json().catch(() => null)) as Record<string, unknown> | null;
       if (!isPlainObject(body)) {
         throw new ApiError(400, 'invalid-argument', 'JSON object body is required.');
+      }
+
+      // Authenticated owner Smart POS workspace snapshot.
+      if (pathname === '/pos/workspace' && request.method === 'POST') {
+        const restaurantId = assertId(body.restaurantId, 'restaurantId');
+        await db.runTransaction(async (tx) => {
+          await authorizeStaff(tx, auth, restaurantId);
+          return true;
+        });
+        const [tables, sessions, bills, orders] = await Promise.all([
+          db.listCollection(`restaurants/${restaurantId}/tables`),
+          db.listCollection(`restaurants/${restaurantId}/tableSessions`),
+          db.listCollection(`restaurants/${restaurantId}/bills`),
+          db.listCollection(`restaurants/${restaurantId}/orders`),
+        ]);
+        return jsonResponse(200, {
+          tables: tables.map((item) => ({ id: item.id, ...item.data })),
+          sessions: sessions.map((item) => ({ id: item.id, ...item.data })),
+          bills: bills.map((item) => ({ id: item.id, ...item.data })),
+          orders: orders.map((item) => ({ id: item.id, ...item.data })),
+        }, cors);
       }
 
       // 2. Customer Order Creation (`POST /orders`)

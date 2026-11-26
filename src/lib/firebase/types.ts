@@ -54,6 +54,11 @@ export interface RestaurantProfile {
   address: string;
   phone: string;
   openingHours: string;
+  gstin?: string | null;
+  legalBusinessName?: string | null;
+  gstAddress?: string | null;
+  businessState?: string | null;
+  businessStateCode?: string | null;
   createdAt: FirestoreTimestamp;
   updatedAt: FirestoreTimestamp;
 }

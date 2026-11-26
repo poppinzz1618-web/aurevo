@@ -72,13 +72,13 @@ export function OwnerDashboardPage() {
 
   const tabs:Tab[]=['overview','profile','menu','tables','smartpos','orders','reports','support'];
   const labels:Record<Tab,string>={overview:'Overview',profile:'Restaurant profile',menu:'Menu catalogue',tables:'Tables & QR',smartpos:'Smart POS',orders:'Orders',reports:'Reports & Analytics',support:'Support'};
-  return <main className="min-h-screen bg-[#F5F8FA] px-4 py-8 sm:px-8">
+  return <main className="min-h-screen overflow-x-hidden bg-[#F5F8FA] px-3 py-4 sm:px-6 sm:py-6 lg:px-8 lg:py-8">
     <div className="mx-auto max-w-6xl space-y-6">
-      <header className="flex flex-wrap items-center justify-between gap-4 rounded-xl border border-[#E2E8F0] bg-white p-5">
-        <div><p className="text-xs font-semibold uppercase tracking-widest text-[#007E6B]">AUREVO · Restaurant workspace</p><h1 className="mt-1 text-2xl font-bold text-[#071D35]">{data?.restaurant.name??'Owner Portal'}</h1><p className="text-xs text-[#617488]">{session?.email} · Tenant {session?.restaurantId}</p></div>
-        <button className="rounded-lg border px-4 py-2 text-sm" onClick={async()=>{await signOutSession();navigate('/owner/login',{replace:true});}}>Sign out</button>
+      <header className="flex min-w-0 flex-col items-stretch justify-between gap-4 rounded-xl border border-[#E2E8F0] bg-white p-4 sm:flex-row sm:items-center sm:p-5">
+        <div><p className="text-xs font-semibold uppercase tracking-widest text-[#007E6B]">AUREVO · Restaurant workspace</p><h1 className="mt-1 text-2xl font-bold text-[#071D35]">{data?.restaurant.name??'Owner Portal'}</h1><p className="break-all text-xs text-[#617488]">{session?.email} · Tenant {session?.restaurantId}</p></div>
+        <button className="min-h-11 shrink-0 self-start rounded-lg border px-4 py-2 text-sm sm:self-auto" onClick={async()=>{await signOutSession();navigate('/owner/login',{replace:true});}}>Sign out</button>
       </header>
-      <nav className="flex flex-wrap gap-2">{tabs.map(t=><button key={t} onClick={()=>setTab(t)} className={tab===t?btn:'rounded-lg border border-[#D7E0E8] bg-white px-4 py-2 text-sm text-[#071D35]'}>{labels[t]}</button>)}</nav>
+      <nav aria-label="Restaurant workspace sections" className="flex max-w-full gap-2 overflow-x-auto pb-2 [-webkit-overflow-scrolling:touch] md:flex-wrap md:overflow-visible">{tabs.map(t=><button key={t} onClick={()=>setTab(t)} aria-current={tab===t?'page':undefined} className={(tab===t?btn:'rounded-lg border border-[#D7E0E8] bg-white px-4 py-2 text-sm text-[#071D35]')+' min-h-11 shrink-0 whitespace-nowrap'}>{labels[t]}</button>)}</nav>
       {message&&<div role="status" className="rounded-lg border border-[#B7E4D6] bg-[#EFFAF6] p-3 text-sm text-[#075E4F]">{message}</div>}
       {loading?<div className={panel}>Loading your tenant workspace…</div>:!data?<div className={panel}>Workspace data is unavailable. Check the owner custom claim and tenant assignment.</div>:<>
       {tab==='overview'&&<section className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">

@@ -5,8 +5,9 @@ import { loadOwnerWorkspace, saveOwnerProfile, saveOwnerCategory, deleteOwnerCat
 import type { Order } from '../lib/firebase/types';
 import { MenuCataloguePanel } from '../components/owner/MenuCataloguePanel';
 import { ReportsAnalyticsPanel } from '../components/owner/ReportsAnalyticsPanel';
+import { SmartPosPanel } from '../components/owner/SmartPosPanel';
 
-type Tab = 'overview'|'profile'|'menu'|'tables'|'orders'|'reports'|'support';
+type Tab = 'overview'|'profile'|'menu'|'tables'|'smartpos'|'orders'|'reports'|'support';
 const btn = 'rounded-lg bg-[#071D35] px-4 py-2 text-sm font-semibold text-white disabled:opacity-50';
 const field = 'w-full rounded-lg border border-[#D7E0E8] px-3 py-2 text-sm';
 const panel = 'rounded-xl border border-[#E2E8F0] bg-white p-4 shadow-sm';
@@ -69,8 +70,8 @@ export function OwnerDashboardPage() {
   }
   async function addTicket(e:FormEvent) { e.preventDefault(); if(!session) return; await act(()=>createOwnerSupportTicket(session.restaurantId!,session.uid,ticket),'Support request submitted.'); setTicket(''); }
 
-  const tabs:Tab[]=['overview','profile','menu','tables','orders','reports','support'];
-  const labels:Record<Tab,string>={overview:'Overview',profile:'Restaurant profile',menu:'Menu catalogue',tables:'Tables & QR',orders:'Orders',reports:'Reports & Analytics',support:'Support'};
+  const tabs:Tab[]=['overview','profile','menu','tables','smartpos','orders','reports','support'];
+  const labels:Record<Tab,string>={overview:'Overview',profile:'Restaurant profile',menu:'Menu catalogue',tables:'Tables & QR',smartpos:'Smart POS',orders:'Orders',reports:'Reports & Analytics',support:'Support'};
   return <main className="min-h-screen bg-[#F5F8FA] px-4 py-8 sm:px-8">
     <div className="mx-auto max-w-6xl space-y-6">
       <header className="flex flex-wrap items-center justify-between gap-4 rounded-xl border border-[#E2E8F0] bg-white p-5">

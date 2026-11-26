@@ -422,14 +422,60 @@ export async function submitCustomerOrder(
       body: JSON.stringify(requestPayload),
     });
 
-    const result = (await response.json()) as {
+    const responseText = await response.text();
+    let payload: {
       ok?: boolean;
       data?: CreateVerifiedOrderResponse;
+      orderId?: string;
+      restaurantId?: string;
+      subtotalMinor?: number;
+      taxMinor?: number;
+      totalMinor?: number;
+      currency?: string;
+      status?: 'pending';
+      pricingVerified?: true;
+      deduplicated?: boolean;
       error?: { code?: string; message?: string };
     };
 
-    if (!response.ok || !result.ok || !result.data) {
-      const code = result.error?.code;
+    try {
+      payload = JSON.parse(responseText) as typeof payload;
+    } catch {
+      return {
+        ok: false,
+        error: {
+          code: 'UNKNOWN_ERROR',
+          message: response.ok
+            ? 'The order service returned an unreadable response. Please check your order status before retrying.'
+            : 'Unable to place the order securely. Please try again.',
+        },
+      };
+    }
+
+    // The Worker returns the successful order object directly (HTTP 200),
+    // while errors use { ok: false, error }. Accept the older wrapped
+    // success shape as well for backward compatibility.
+    const orderData = payload.data ?? (
+      payload.orderId &&
+      payload.restaurantId &&
+      payload.status === 'pending' &&
+      payload.pricingVerified === true
+        ? {
+            orderId: payload.orderId,
+            restaurantId: payload.restaurantId,
+            subtotalMinor: payload.subtotalMinor ?? 0,
+            taxMinor: payload.taxMinor ?? 0,
+            totalMinor: payload.totalMinor ?? 0,
+            currency: payload.currency ?? 'INR',
+            status: 'pending' as const,
+            pricingVerified: true as const,
+            deduplicated: payload.deduplicated ?? false,
+          }
+        : undefined
+    );
+
+    if (!response.ok || (payload.ok === false) || !orderData) {
+      const code = (payload.error?.code || '').toUpperCase().replace(/-/g, '_');
       const mappedCode: AurevoServiceError['code'] =
         code === 'UNAUTHENTICATED' ? 'UNAUTHENTICATED' :
         code === 'INVALID_ARGUMENT' ? 'INVALID_ARGUMENT' :
@@ -443,12 +489,12 @@ export async function submitCustomerOrder(
         ok: false,
         error: {
           code: mappedCode,
-          message: result.error?.message || 'Unable to place the order securely. Please try again.',
+          message: payload.error?.message || 'Unable to place the order securely. Please try again.',
         },
       };
     }
 
-    return { ok: true, data: result.data };
+    return { ok: true, data: orderData };
   } catch (error) {
     return { ok: false, error: mapFirebaseError(error) };
   }

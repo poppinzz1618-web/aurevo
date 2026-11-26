@@ -108,6 +108,7 @@ export interface DiningTable {
 
 export interface OrderLineItem {
   menuItemId: string;
+  categoryId?: string;
   name: string;
   unitPriceMinor: number;
   quantity: number;

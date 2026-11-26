@@ -13,12 +13,15 @@ import {
   ALLOWED_ORDER_STATUS_TRANSITIONS,
   subscribeTenantOrders,
   updateTenantOrderStatus,
+  type MenuCategory,
+  type MenuItem,
   type Order,
   type OrderStatus,
 } from '../../lib/firebase';
 import { parseCustomerInfoFromOrderNotes } from '../../lib/cart';
 import { formatMoneyMinor } from '../../lib/menu';
-import { modifyOwnerOrderItems } from '../../lib/firebase/owner';
+import { loadOwnerWorkspace, modifyOwnerOrderItems } from '../../lib/firebase/owner';
+import { ReportsAnalyticsPanel } from './ReportsAnalyticsPanel';
 
 export interface OwnerOrdersManagerProps {
   restaurantId: string;
@@ -61,6 +64,9 @@ function formatOrderTimestamp(ts: Order['createdAt']): string {
  */
 export function OwnerOrdersManager({ restaurantId }: OwnerOrdersManagerProps) {
   const [orders, setOrders] = useState<Order[]>([]);
+  const [activeView, setActiveView] = useState<'orders' | 'reports'>('orders');
+  const [reportCatalog, setReportCatalog] = useState<{ categories: MenuCategory[]; menuItems: MenuItem[]; currency: string } | null>(null);
+  const [reportCatalogError, setReportCatalogError] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [statusFilter, setStatusFilter] = useState<'active' | 'completed'>(
@@ -92,6 +98,19 @@ export function OwnerOrdersManager({ restaurantId }: OwnerOrdersManagerProps) {
     return () => {
       unsubscribe();
     };
+  }, [restaurantId]);
+
+  useEffect(() => {
+    let mounted = true;
+    setReportCatalog(null);
+    setReportCatalogError(null);
+    void loadOwnerWorkspace(restaurantId).then((workspace) => {
+      if (!mounted) return;
+      setReportCatalog({ categories: workspace.categories, menuItems: workspace.items, currency: workspace.restaurant.currency });
+    }).catch((error) => {
+      if (mounted) setReportCatalogError(error instanceof Error ? error.message : 'Unable to load report catalogue.');
+    });
+    return () => { mounted = false; };
   }, [restaurantId]);
 
   const filteredOrders = useMemo(() => {
@@ -159,29 +178,15 @@ export function OwnerOrdersManager({ restaurantId }: OwnerOrdersManagerProps) {
           </p>
         </div>
 
-        <div className="flex items-center gap-1 rounded-lg bg-[#F7F9FB] p-1 border border-[#E2E8F0] shrink-0">
-          <button
-            type="button"
-            onClick={() => setStatusFilter('active')}
-            className={`min-h-[36px] rounded-md px-3 text-xs font-semibold transition-colors cursor-pointer tabular-nums ${
-              statusFilter === 'active'
-                ? 'bg-[#071D35] text-white'
-                : 'text-[#3D5268] hover:text-[#071D35]'
-            }`}
-          >
-            Active ({activeCount})
-          </button>
-          <button
-            type="button"
-            onClick={() => setStatusFilter('completed')}
-            className={`min-h-[36px] rounded-md px-3 text-xs font-semibold transition-colors cursor-pointer tabular-nums ${
-              statusFilter === 'completed'
-                ? 'bg-[#071D35] text-white'
-                : 'text-[#3D5268] hover:text-[#071D35]'
-            }`}
-          >
-            Completed ({orders.length - activeCount})
-          </button>
+        <div className="flex flex-wrap items-center justify-end gap-2 shrink-0">
+          <div className="flex items-center gap-1 rounded-lg bg-[#F7F9FB] p-1 border border-[#E2E8F0]">
+            <button type="button" onClick={() => setActiveView('orders')} className={`min-h-[38px] rounded-md px-3 text-xs font-semibold ${activeView === 'orders' ? 'bg-[#071D35] text-white' : 'text-[#3D5268] hover:text-[#071D35]'}`}>Orders</button>
+            <button type="button" onClick={() => setActiveView('reports')} className={`min-h-[38px] rounded-md px-3 text-xs font-semibold ${activeView === 'reports' ? 'bg-[#071D35] text-white' : 'text-[#3D5268] hover:text-[#071D35]'}`}>Reports</button>
+          </div>
+          {activeView === 'orders' && <div className="flex items-center gap-1 rounded-lg bg-[#F7F9FB] p-1 border border-[#E2E8F0]">
+            <button type="button" onClick={() => setStatusFilter('active')} className={`min-h-[38px] rounded-md px-3 text-xs font-semibold tabular-nums ${statusFilter === 'active' ? 'bg-[#071D35] text-white' : 'text-[#3D5268] hover:text-[#071D35]'}`}>Active ({activeCount})</button>
+            <button type="button" onClick={() => setStatusFilter('completed')} className={`min-h-[38px] rounded-md px-3 text-xs font-semibold tabular-nums ${statusFilter === 'completed' ? 'bg-[#071D35] text-white' : 'text-[#3D5268] hover:text-[#071D35]'}`}>Completed ({orders.length - activeCount})</button>
+          </div>}
         </div>
       </div>
 
@@ -195,6 +200,13 @@ export function OwnerOrdersManager({ restaurantId }: OwnerOrdersManagerProps) {
         </div>
       )}
 
+      {activeView === 'reports' ? (
+        <div className="mt-5">
+          {!reportCatalog && !reportCatalogError && <div className="rounded-xl border border-[#E2E8F0] bg-white p-6 text-sm text-[#617488]">Loading report categories and menu items…</div>}
+          {reportCatalogError && <div role="alert" className="rounded-lg border border-[#FCA5A5] bg-[#FEF2F2] p-4 text-sm text-[#7F1D1D]">{reportCatalogError}</div>}
+          {reportCatalog && <ReportsAnalyticsPanel orders={orders} categories={reportCatalog.categories} menuItems={reportCatalog.menuItems} currency={reportCatalog.currency} />}
+        </div>
+      ) : (
       <div className="mt-5 space-y-4">
         {loading && (
           <div className="space-y-3" aria-busy="true">
@@ -418,6 +430,7 @@ export function OwnerOrdersManager({ restaurantId }: OwnerOrdersManagerProps) {
             );
           })}
       </div>
+      )}
     </Surface>
   );
 }

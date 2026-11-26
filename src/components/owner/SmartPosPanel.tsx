@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { callOwnerPosApi, loadOwnerPosWorkspace, type OwnerPosWorkspace } from '../../lib/firebase/owner';
+import type { RestaurantProfile } from '../../lib/firebase/types';
 
 const panel = 'rounded-xl border border-[#E2E8F0] bg-white p-4 shadow-sm';
 const button = 'min-h-[42px] rounded-lg bg-[#071D35] px-4 py-2 text-sm font-semibold text-white disabled:opacity-50';
@@ -12,15 +13,36 @@ const dateLabel = (value: unknown) => {
 
 type PosBill = OwnerPosWorkspace['bills'][number];
 
-function printableBill(bill: PosBill, restaurantName: string) {
-  const rows = (bill.lineItems ?? []).map(line => `<tr><td>${String(line.name ?? '')}</td><td>${Number(line.quantity ?? 0)}</td><td>${money(Number(line.unitPriceMinor ?? 0), bill.currency)}</td><td>${money(Number(line.amountMinor ?? Number(line.unitPriceMinor ?? 0) * Number(line.quantity ?? 0)), bill.currency)}</td></tr>`).join('');
-  const html = `<!doctype html><html><head><meta charset="utf-8"><title>${bill.billNumber}</title><style>body{font:14px Arial,sans-serif;color:#111;padding:18px;max-width:760px;margin:auto}h1{text-align:center;font-size:22px}p{text-align:center;margin:4px}table{width:100%;border-collapse:collapse;margin-top:22px}th,td{padding:9px 5px;border-bottom:1px solid #ddd;text-align:left}th:last-child,td:last-child{text-align:right}.total{font-size:19px;font-weight:bold;text-align:right;margin-top:20px}.meta{margin-top:18px;font-size:12px}</style></head><body><h1>${restaurantName}</h1><p>FINAL TABLE BILL</p><p>${bill.billNumber}</p><div class="meta">Table: ${bill.tableNumber} · Generated: ${dateLabel(bill.createdAt)}</div><table><thead><tr><th>Item</th><th>Qty</th><th>Rate</th><th>Amount</th></tr></thead><tbody>${rows}</tbody></table><div class="meta">Subtotal: ${money(Number(bill.subtotalMinor ?? 0), bill.currency)}<br>Discount: ${money(Number(bill.discountMinor ?? 0), bill.currency)}<br>Service charge: ${money(Number(bill.serviceChargeMinor ?? 0), bill.currency)}<br>Tax: ${money(Number(bill.taxMinor ?? 0), bill.currency)}<br>Round off: ${money(Number(bill.roundOffMinor ?? 0), bill.currency)}</div><div class="total">TOTAL: ${money(bill.totalMinor, bill.currency)}</div><p class="meta">Thank you. Payment is handled at the restaurant counter.</p><script>window.onload=()=>window.print()<\/script></body></html>`;
-  const popup = window.open('', '_blank', 'width=800,height=900');
+function escapeHtml(value: unknown) {
+  return String(value ?? '').replace(/[&<>"']/g, character => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[character] ?? character);
+}
+
+function printableBill(bill: PosBill, restaurant: RestaurantProfile) {
+  const rows = (bill.lineItems ?? []).map(line => `<tr><td>${escapeHtml(line.name)}</td><td>${Number(line.quantity ?? 0)}</td><td>${money(Number(line.unitPriceMinor ?? 0), bill.currency)}</td><td>${money(Number(line.amountMinor ?? Number(line.unitPriceMinor ?? 0) * Number(line.quantity ?? 0)), bill.currency)}</td></tr>`).join('');
+  const logo = restaurant.logoUrl ? `<img class="restaurant-logo" src="${escapeHtml(restaurant.logoUrl)}" alt="${escapeHtml(restaurant.name)} logo">` : '';
+  const gst = restaurant.gstin ? `<div>GSTIN: ${escapeHtml(restaurant.gstin)}</div>` : '';
+  const legal = restaurant.legalBusinessName ? `<div>${escapeHtml(restaurant.legalBusinessName)}</div>` : '';
+  const address = restaurant.gstAddress || restaurant.address;
+  const html = `<!doctype html><html><head><meta charset="utf-8"><title>${escapeHtml(bill.billNumber)}</title><style>
+    @page{size:80mm auto;margin:3mm}*{box-sizing:border-box}body{font:11px/1.35 Arial,sans-serif;color:#000;width:74mm;max-width:74mm;margin:0 auto;padding:2mm 0}
+    .restaurant-logo{display:block;max-width:34mm;max-height:18mm;object-fit:contain;margin:0 auto 2mm;filter:grayscale(1)}h1{text-align:center;font-size:17px;margin:0 0 2mm;font-weight:700}
+    .center{text-align:center}.muted{font-size:10px}.rule{border-top:1px dashed #000;margin:2mm 0}.meta{font-size:10px;margin:1mm 0}
+    table{width:100%;border-collapse:collapse;margin-top:2mm;font-size:10px}th,td{padding:1.5mm 0;border-bottom:1px dotted #777;text-align:left;vertical-align:top}th:nth-child(2),td:nth-child(2){text-align:center;width:9mm}th:nth-child(3),td:nth-child(3){text-align:right;width:15mm}th:last-child,td:last-child{text-align:right;width:17mm}
+    .totals{font-size:10px;margin-top:2mm}.total{font-size:15px;font-weight:bold;text-align:right;margin-top:2mm}.footer{text-align:center;margin-top:5mm;font-size:9px}.aurevo-logo{display:block;width:17mm;height:auto;max-height:8mm;object-fit:contain;filter:grayscale(1);margin:2mm auto 0}
+    </style></head><body>${logo}<h1>${escapeHtml(restaurant.name)}</h1>
+    <div class="center muted">${legal}${address ? `<div>${escapeHtml(address)}</div>` : ''}${restaurant.phone ? `<div>Ph: ${escapeHtml(restaurant.phone)}</div>` : ''}${gst}</div>
+    <div class="rule"></div><div class="center"><b>TAX INVOICE / FINAL BILL</b></div>
+    <div class="meta">Bill: ${escapeHtml(bill.billNumber)}</div><div class="meta">Table: ${escapeHtml(bill.tableNumber)} · Date: ${escapeHtml(dateLabel(bill.createdAt))}</div>
+    <div class="rule"></div><table><thead><tr><th>Item</th><th>Qty</th><th>Rate</th><th>Amount</th></tr></thead><tbody>${rows}</tbody></table>
+    <div class="rule"></div><div class="totals">Subtotal: <span style="float:right">${money(Number(bill.subtotalMinor ?? 0), bill.currency)}</span><br>Discount: <span style="float:right">${money(Number(bill.discountMinor ?? 0), bill.currency)}</span><br>Service charge: <span style="float:right">${money(Number(bill.serviceChargeMinor ?? 0), bill.currency)}</span><br>Tax: <span style="float:right">${money(Number(bill.taxMinor ?? 0), bill.currency)}</span><br>Round off: <span style="float:right">${money(Number(bill.roundOffMinor ?? 0), bill.currency)}</span></div>
+    <div class="total">TOTAL: ${money(bill.totalMinor, bill.currency)}</div><div class="footer">Thank you. Visit again!<img class="aurevo-logo" src="/icon.svg" alt="AUREVO"></div>
+    <script>window.onload=()=>window.print()<\\/script></body></html>`;
+  const popup = window.open('', '_blank', 'width=420,height=760');
   if (!popup) throw new Error('Allow pop-ups for AUREVO to print the bill.');
   popup.document.open(); popup.document.write(html); popup.document.close();
 }
 
-export function SmartPosPanel({ restaurantId, restaurantName }: { restaurantId: string; restaurantName: string }) {
+export function SmartPosPanel({ restaurantId, restaurant }: { restaurantId: string; restaurant: RestaurantProfile }) {
   const [workspace, setWorkspace] = useState<OwnerPosWorkspace | null>(null);
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
@@ -99,7 +121,7 @@ export function SmartPosPanel({ restaurantId, restaurantName }: { restaurantId: 
     {billToPrint && <div className={panel+' space-y-3 border-[#007E6B]'}>
       <div className="flex flex-wrap items-center justify-between gap-2"><div><p className="text-xs font-semibold text-[#007E6B]">FINAL BILL READY</p><h3 className="text-lg font-bold">{String(billToPrint.billNumber ?? '')} · Table {String(billToPrint.tableNumber ?? '')}</h3></div><p className="text-xl font-bold">{money(Number(billToPrint.totalMinor ?? 0),billToPrint.currency)}</p></div>
       <p className="text-sm text-[#617488]">Print the consolidated bill using the device print dialog or connected Bluetooth/LAN receipt printer. After the printer finishes, confirm below. AUREVO releases the table only after this confirmation.</p>
-      <div className="flex flex-wrap gap-2"><button className={button} onClick={() => { try { printableBill(billToPrint, restaurantName); } catch(e) { setError(e instanceof Error ? e.message : 'Unable to open print dialog.'); } }}>Print bill</button><button className="min-h-[42px] rounded-lg border px-4 py-2 text-sm font-semibold" disabled={busy} onClick={() => void confirmPrinted()}>Confirm successful print & release table</button></div>
+      <div className="flex flex-wrap gap-2"><button className={button} onClick={() => { try { printableBill(billToPrint, restaurant); } catch(e) { setError(e instanceof Error ? e.message : 'Unable to open print dialog.'); } }}>Print bill</button><button className="min-h-[42px] rounded-lg border px-4 py-2 text-sm font-semibold" disabled={busy} onClick={() => void confirmPrinted()}>Confirm successful print & release table</button></div>
     </div>}
     <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
       {(workspace?.tables ?? []).filter(t => t.active !== false).map(table => {

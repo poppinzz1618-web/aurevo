@@ -3,7 +3,7 @@ name: Deploy AUREVO Cloudflare Order API
 on:
   push:
     branches:
-      - feature/spark-safe-order-backend
+      - main
     paths:
       - 'workers/order-api/**'
       - '.github/workflows/cloudflare-order-api-deploy.yml'

@@ -705,7 +705,7 @@ function writePosAudit(
   db: RestFirestoreTxAdapter,
   restaurantId: string,
   action: string,
-  entityType: 'tableSession' | 'bill' | 'payment' | 'table',
+  entityType: 'tableSession' | 'bill' | 'payment' | 'table' | 'order',
   entityId: string,
   actorUid: string,
   summary: string,
@@ -1486,6 +1486,115 @@ export default {
 
       // 3. POS Staff Endpoints (`/pos/*`)
       const restaurantId = assertId(body.restaurantId, 'restaurantId');
+
+      if (pathname === '/pos/orders/modify') {
+        const orderId = assertId(body.orderId, 'orderId');
+        const reason = typeof body.reason === 'string' ? body.reason.trim().slice(0, 200) : '';
+        if (reason.length < 3) throw new ApiError(400, 'invalid-argument', 'A cancellation reason (3-200 characters) is required.');
+        if (!Array.isArray(body.items) || body.items.length < 1 || body.items.length > MAX_CART_LINES) {
+          throw new ApiError(400, 'invalid-argument', 'Updated order items are required.');
+        }
+        const desired = new Map<string, number>();
+        for (const entry of body.items) {
+          if (!isPlainObject(entry)) throw new ApiError(400, 'invalid-argument', 'Each updated item must be an object.');
+          const menuItemId = assertId(entry.menuItemId, 'menuItemId');
+          if (typeof entry.quantity !== 'number' || !Number.isInteger(entry.quantity) || entry.quantity < 0 || entry.quantity > MAX_LINE_QUANTITY) {
+            throw new ApiError(400, 'invalid-argument', 'Updated quantities must be whole numbers from 0 to 99.');
+          }
+          if (desired.has(menuItemId)) throw new ApiError(400, 'invalid-argument', 'Duplicate menu item in update request.');
+          desired.set(menuItemId, entry.quantity);
+        }
+
+        const updatedOrder = await db.runTransaction(async (tx) => {
+          const { uid } = await authorizeStaff(tx, auth, restaurantId);
+          const orderSnap = await tx.get(`restaurants/${restaurantId}/orders/${orderId}`);
+          if (!orderSnap.exists) throw new ApiError(404, 'not-found', 'Order not found.');
+          const order = orderSnap.data()!;
+          if (order.restaurantId !== restaurantId) throw new ApiError(403, 'permission-denied', 'Order belongs to another restaurant.');
+          if (order.status !== 'pending' && order.status !== 'confirmed') {
+            throw new ApiError(412, 'failed-precondition', 'Items can only be modified before preparation starts.');
+          }
+          if (order.billId) throw new ApiError(412, 'failed-precondition', 'This order is already included in a bill and cannot be edited.');
+          const sessionId = assertId(order.tableSessionId, 'tableSessionId');
+          const sessionSnap = await tx.get(`restaurants/${restaurantId}/tableSessions/${sessionId}`);
+          if (!sessionSnap.exists) throw new ApiError(404, 'not-found', 'Active table session not found.');
+          const session = sessionSnap.data()!;
+          if (session.restaurantId !== restaurantId || !['open', 'bill_requested'].includes(String(session.status)) || session.activeBillId) {
+            throw new ApiError(412, 'failed-precondition', 'Table session is locked for billing or payment.');
+          }
+          const currentItems = Array.isArray(order.items) ? order.items as Array<Record<string, unknown>> : [];
+          if (!currentItems.length) throw new ApiError(412, 'failed-precondition', 'Order has no editable items.');
+          if (desired.size !== currentItems.length || currentItems.some(item => !desired.has(String(item.menuItemId)))) {
+            throw new ApiError(400, 'invalid-argument', 'Update must include every existing order item.');
+          }
+
+          const originalItems = Array.isArray(order.originalItems) ? order.originalItems : currentItems;
+          const cancellations = Array.isArray(order.itemCancellations) ? [...order.itemCancellations] : [];
+          const nextItems: Array<Record<string, unknown>> = [];
+          let nextSubtotal = 0;
+          let cancelledMinor = 0;
+          const newlyCancelled: Array<Record<string, unknown>> = [];
+          for (const item of currentItems) {
+            const itemId = String(item.menuItemId);
+            const oldQty = Number(item.quantity);
+            const newQty = desired.get(itemId)!;
+            const unitPrice = Number(item.unitPriceMinor);
+            if (!Number.isInteger(oldQty) || oldQty < 1 || !Number.isInteger(unitPrice) || unitPrice < 0) {
+              throw new ApiError(412, 'failed-precondition', 'Existing order line item data is invalid.');
+            }
+            if (newQty > oldQty) throw new ApiError(400, 'invalid-argument', 'An existing order quantity cannot be increased during cancellation.');
+            const removed = oldQty - newQty;
+            if (removed > 0) {
+              const amountMinor = removed * unitPrice;
+              cancelledMinor += amountMinor;
+              newlyCancelled.push({
+                menuItemId: itemId,
+                name: String(item.name || itemId),
+                cancelledQuantity: removed,
+                unitPriceMinor: unitPrice,
+                amountMinor,
+                reason,
+                cancelledByUid: uid,
+                cancelledAt: SERVER_TS_MARKER,
+              });
+            }
+            if (newQty > 0) {
+              nextItems.push({ ...item, quantity: newQty });
+              nextSubtotal += unitPrice * newQty;
+            }
+          }
+          if (!newlyCancelled.length) throw new ApiError(400, 'invalid-argument', 'No item quantity was reduced.');
+          if (!Number.isSafeInteger(nextSubtotal) || !Number.isSafeInteger(cancelledMinor)) {
+            throw new ApiError(400, 'invalid-argument', 'Updated order total exceeds safe limits.');
+          }
+          const allCancelled = nextItems.length === 0;
+          const nextOrder = {
+            ...order,
+            originalItems,
+            items: nextItems,
+            itemCancellations: [...cancellations, ...newlyCancelled],
+            subtotalMinor: nextSubtotal,
+            taxMinor: 0,
+            totalMinor: nextSubtotal,
+            status: allCancelled ? 'cancelled' : order.status,
+            updatedAt: SERVER_TS_MARKER,
+          };
+          const oldSubtotal = Number(order.subtotalMinor || 0);
+          const nextSession = {
+            ...session,
+            runningSubtotalMinor: Math.max(0, Number(session.runningSubtotalMinor || 0) - oldSubtotal + nextSubtotal),
+            activeOrderCount: Math.max(0, Number(session.activeOrderCount || 0) - (allCancelled ? 1 : 0)),
+            updatedAt: SERVER_TS_MARKER,
+          };
+          tx.update(`restaurants/${restaurantId}/orders/${orderId}`, nextOrder, orderSnap.updateTime);
+          tx.update(`restaurants/${restaurantId}/tableSessions/${sessionId}`, nextSession, sessionSnap.updateTime);
+          writePosAudit(tx, db, restaurantId, 'order_items_modified', 'order', orderId, uid,
+            `Cancelled ${newlyCancelled.reduce((sum, item) => sum + Number(item.cancelledQuantity), 0)} item unit(s) from order ${orderId}`,
+            { tableSessionId: sessionId, cancelledMinor, reason, allCancelled });
+          return nextOrder;
+        });
+        return jsonResponse(200, updatedOrder, cors);
+      }
 
       if (pathname === '/pos/sessions/open') {
         const tableId = assertId(body.tableId, 'tableId');

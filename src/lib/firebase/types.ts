@@ -120,6 +120,18 @@ export interface Order {
   tableNumber: string;
   status: OrderStatus;
   items: OrderLineItem[];
+  /** Immutable first-accepted item snapshot retained for cancellation reporting. */
+  originalItems?: OrderLineItem[];
+  itemCancellations?: Array<{
+    menuItemId: string;
+    name: string;
+    cancelledQuantity: number;
+    unitPriceMinor: number;
+    amountMinor: number;
+    reason: string;
+    cancelledByUid: string;
+    cancelledAt: FirestoreTimestamp;
+  }>;
   subtotalMinor: number;
   taxMinor: number;
   totalMinor: number;

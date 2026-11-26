@@ -18,6 +18,7 @@ import {
 } from '../../lib/firebase';
 import { parseCustomerInfoFromOrderNotes } from '../../lib/cart';
 import { formatMoneyMinor } from '../../lib/menu';
+import { modifyOwnerOrderItems } from '../../lib/firebase/owner';
 
 export interface OwnerOrdersManagerProps {
   restaurantId: string;
@@ -67,6 +68,9 @@ export function OwnerOrdersManager({ restaurantId }: OwnerOrdersManagerProps) {
   );
   const [updatingOrderId, setUpdatingOrderId] = useState<string | null>(null);
   const [updateError, setUpdateError] = useState<string | null>(null);
+  const [editingOrderId, setEditingOrderId] = useState<string | null>(null);
+  const [editQuantities, setEditQuantities] = useState<Record<string, string>>({});
+  const [cancelReason, setCancelReason] = useState('');
 
   useEffect(() => {
     setLoading(true);
@@ -104,6 +108,20 @@ export function OwnerOrdersManager({ restaurantId }: OwnerOrdersManagerProps) {
       ).length,
     [orders]
   );
+
+  async function handleSaveItems(order: Order) {
+    setUpdateError(null);
+    const items = order.items.map((line) => ({ menuItemId: line.menuItemId, quantity: Number(editQuantities[line.menuItemId] ?? line.quantity) }));
+    if (items.some((line) => !Number.isInteger(line.quantity) || line.quantity < 0 || line.quantity > 99)) { setUpdateError('Enter a valid remaining quantity for every item.'); return; }
+    if (items.every((line, index) => line.quantity === order.items[index].quantity)) { setUpdateError('No item quantity changes were made.'); return; }
+    if (cancelReason.trim().length < 3) { setUpdateError('Enter a cancellation reason (at least 3 characters).'); return; }
+    setUpdatingOrderId(order.id);
+    try {
+      await modifyOwnerOrderItems(restaurantId, order.id, items, cancelReason.trim());
+      setEditingOrderId(null); setEditQuantities({}); setCancelReason('');
+    } catch (error) { setUpdateError(error instanceof Error ? error.message : 'Unable to update order items.'); }
+    finally { setUpdatingOrderId(null); }
+  }
 
   async function handleStatusTransition(
     order: Order,
@@ -322,6 +340,44 @@ export function OwnerOrdersManager({ restaurantId }: OwnerOrdersManagerProps) {
                     </li>
                   ))}
                 </ul>
+
+                {['pending', 'confirmed'].includes(order.status) && !order.billId && (
+                  <div className="space-y-3">
+                    <div className="flex justify-end">
+                      <button
+                        type="button"
+                        disabled={isUpdating}
+                        onClick={() => {
+                          setUpdateError(null);
+                          setEditingOrderId(editingOrderId === order.id ? null : order.id);
+                          setEditQuantities(Object.fromEntries(order.items.map((line) => [line.menuItemId, String(line.quantity)])));
+                          setCancelReason('');
+                        }}
+                        className="min-h-[40px] rounded-lg border border-[#007E6B] bg-white px-3.5 text-xs font-semibold text-[#007E6B] disabled:opacity-50"
+                      >{editingOrderId === order.id ? 'Close item editor' : 'Edit items'}</button>
+                    </div>
+                    {editingOrderId === order.id && (
+                      <div className="rounded-lg border border-[#B7E4D6] bg-white p-3.5 space-y-3">
+                        <div>
+                          <p className="text-sm font-semibold text-[#071D35]">Edit ordered quantities</p>
+                          <p className="mt-1 text-xs text-[#617488]">Reduce a quantity or enter 0 to cancel that item. Increasing quantities is not allowed.</p>
+                        </div>
+                        {order.items.map((line, index) => (
+                          <label key={line.menuItemId + '-' + index} className="flex items-center justify-between gap-3 text-xs">
+                            <span className="font-medium text-[#071D35]">{line.name} <span className="text-[#617488]">(ordered {line.quantity})</span></span>
+                            <input aria-label={'Remaining quantity for ' + line.name} type="number" min="0" max={line.quantity} inputMode="numeric" className="w-20 rounded-lg border border-[#D7E0E8] px-2 py-2 text-center text-sm" value={editQuantities[line.menuItemId] ?? String(line.quantity)} onChange={(event) => setEditQuantities((current) => ({ ...current, [line.menuItemId]: event.target.value }))} />
+                          </label>
+                        ))}
+                        <input required minLength={3} maxLength={200} className="w-full rounded-lg border border-[#D7E0E8] px-3 py-2 text-sm" placeholder="Reason for item cancellation" value={cancelReason} onChange={(event) => setCancelReason(event.target.value)} />
+                        <div className="flex flex-wrap gap-2">
+                          <button type="button" disabled={isUpdating || cancelReason.trim().length < 3} onClick={() => void handleSaveItems(order)} className="min-h-[40px] rounded-lg bg-[#071D35] px-4 py-2 text-xs font-semibold text-white disabled:opacity-50">{isUpdating ? 'Saving…' : 'Save changes'}</button>
+                          <button type="button" disabled={isUpdating} onClick={() => setEditingOrderId(null)} className="min-h-[40px] rounded-lg border px-4 py-2 text-xs font-semibold text-[#3D5268]">Discard</button>
+                        </div>
+                        <p className="text-[11px] text-[#617488]">Editing is locked once preparation starts or billing begins. Changes update the order total and cancellation report.</p>
+                      </div>
+                    )}
+                  </div>
+                )}
 
                 {/* Valid Operational Status Transition Controls */}
                 {allowedTransitions.length > 0 && (

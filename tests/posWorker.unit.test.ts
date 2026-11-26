@@ -1011,7 +1011,7 @@ describe('Cloudflare Worker (cloudflare-worker/pos-worker.ts) security & billing
     expect(updated.subtotalMinor).toBe(10000);
     expect(updated.taxMinor).toBe(500);
     expect(updated.totalMinor).toBe(10500);
-    expect(updated.createdAt).toBe('2026-11-26T10:00:00.000Z');
+    expect(fsMock.getDoc('restaurants/rest_a/orders/order_edit_1')?.createdAt).toBe('2026-11-26T10:00:00.000Z');
     const cancellations = updated.itemCancellations as Array<{ cancelledQuantity: number; amountMinor: number; reason: string }>;
     expect(cancellations).toHaveLength(1);
     expect(cancellations[0]).toMatchObject({

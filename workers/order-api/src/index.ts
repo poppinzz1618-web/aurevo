@@ -1569,20 +1569,30 @@ export default {
             throw new ApiError(400, 'invalid-argument', 'Updated order total exceeds safe limits.');
           }
           const allCancelled = nextItems.length === 0;
+          const oldSubtotal = Number(order.subtotalMinor || 0);
+          const oldTax = Number(order.taxMinor || 0);
+          if (!Number.isSafeInteger(oldSubtotal) || oldSubtotal < 0 || !Number.isSafeInteger(oldTax) || oldTax < 0) {
+            throw new ApiError(412, 'failed-precondition', 'Existing order pricing data is invalid.');
+          }
+          // Preserve any previously applied tax proportionally; never silently zero tax on an edit.
+          const nextTax = oldSubtotal > 0 ? Math.round((oldTax * nextSubtotal) / oldSubtotal) : 0;
+          const nextTotal = nextSubtotal + nextTax;
+          if (!Number.isSafeInteger(nextTax) || !Number.isSafeInteger(nextTotal)) {
+            throw new ApiError(400, 'invalid-argument', 'Updated order total exceeds safe limits.');
+          }
+          // Write only changed fields. Rewriting the decoded document would turn Firestore
+          // timestamp values (createdAt, openedAt, etc.) into strings and corrupt reporting.
           const nextOrder = {
-            ...order,
             originalItems,
             items: nextItems,
             itemCancellations: [...cancellations, ...newlyCancelled],
             subtotalMinor: nextSubtotal,
-            taxMinor: 0,
-            totalMinor: nextSubtotal,
+            taxMinor: nextTax,
+            totalMinor: nextTotal,
             status: allCancelled ? 'cancelled' : order.status,
             updatedAt: SERVER_TS_MARKER,
           };
-          const oldSubtotal = Number(order.subtotalMinor || 0);
           const nextSession = {
-            ...session,
             runningSubtotalMinor: Math.max(0, Number(session.runningSubtotalMinor || 0) - oldSubtotal + nextSubtotal),
             activeOrderCount: Math.max(0, Number(session.activeOrderCount || 0) - (allCancelled ? 1 : 0)),
             updatedAt: SERVER_TS_MARKER,

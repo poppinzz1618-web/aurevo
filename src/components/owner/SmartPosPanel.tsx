@@ -97,7 +97,7 @@ export function SmartPosPanel({ restaurantId, restaurantName }: { restaurantId: 
     {error && <div role="alert" className="rounded-lg border border-red-200 bg-red-50 p-3 text-sm text-red-800">{error}</div>}
     {notice && <div role="status" className="rounded-lg border border-emerald-200 bg-emerald-50 p-3 text-sm text-emerald-800">{notice}</div>}
     {billToPrint && <div className={panel+' space-y-3 border-[#007E6B]'}>
-      <div className="flex flex-wrap items-center justify-between gap-2"><div><p className="text-xs font-semibold text-[#007E6B]">FINAL BILL READY</p><h3 className="text-lg font-bold">{billToPrint.billNumber} · Table {billToPrint.tableNumber}</h3></div><p className="text-xl font-bold">{money(billToPrint.totalMinor,billToPrint.currency)}</p></div>
+      <div className="flex flex-wrap items-center justify-between gap-2"><div><p className="text-xs font-semibold text-[#007E6B]">FINAL BILL READY</p><h3 className="text-lg font-bold">{billToPrint.billNumber} · Table {billToPrint.tableNumber}</h3></div><p className="text-xl font-bold">{money(Number(billToPrint.totalMinor ?? 0),billToPrint.currency)}</p></div>
       <p className="text-sm text-[#617488]">Print the consolidated bill using the device print dialog or connected Bluetooth/LAN receipt printer. After the printer finishes, confirm below. AUREVO releases the table only after this confirmation.</p>
       <div className="flex flex-wrap gap-2"><button className={button} onClick={() => { try { printableBill(billToPrint, restaurantName); } catch(e) { setError(e instanceof Error ? e.message : 'Unable to open print dialog.'); } }}>Print bill</button><button className="min-h-[42px] rounded-lg border px-4 py-2 text-sm font-semibold" disabled={busy} onClick={() => void confirmPrinted()}>Confirm successful print & release table</button></div>
     </div>}
@@ -118,6 +118,6 @@ export function SmartPosPanel({ restaurantId, restaurantName }: { restaurantId: 
         </article>;
       })}
     </div>
-    <div className={panel}><h3 className="font-semibold text-[#071D35]">Recent bills</h3><div className="mt-2 divide-y">{(workspace?.bills ?? []).slice().sort((a,b)=>String(b.createdAt??'').localeCompare(String(a.createdAt??''))).slice(0,10).map(b=><div key={b.id} className="flex flex-wrap justify-between gap-2 py-2 text-sm"><span>{b.billNumber} · Table {b.tableNumber}</span><b>{money(b.totalMinor,b.currency)}</b></div>)}</div></div>
+    <div className={panel}><h3 className="font-semibold text-[#071D35]">Recent bills</h3><div className="mt-2 divide-y">{(workspace?.bills ?? []).slice().sort((a,b)=>String(b.createdAt??'').localeCompare(String(a.createdAt??''))).slice(0,10).map(b=><div key={b.id} className="flex flex-wrap justify-between gap-2 py-2 text-sm"><span>{b.billNumber} · Table {b.tableNumber}</span><b>{money(Number(b.totalMinor ?? 0),b.currency)}</b></div>)}</div></div>
   </section>;
 }

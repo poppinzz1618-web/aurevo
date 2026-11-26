@@ -38,6 +38,7 @@ export function SmartPosPanel({ restaurantId, restaurantName }: { restaurantId: 
     finally { setLoading(false); }
   }, [restaurantId]);
   useEffect(() => { void refresh(); }, [refresh]);
+  useEffect(() => { const timer = window.setInterval(() => { void refresh(); }, 10000); return () => window.clearInterval(timer); }, [refresh]);
 
   const sessionsByTable = useMemo(() => {
     const map = new Map<string, OwnerPosWorkspace['sessions'][number]>();

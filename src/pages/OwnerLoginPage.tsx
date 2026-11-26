@@ -8,7 +8,6 @@ import {
   EyeOff,
   Info,
   Lock,
-  LogOut,
 } from 'lucide-react';
 import { AurevoLogo } from '../components/brand/AurevoLogo';
 import { Button, Surface, TextInput } from '../design-system';
@@ -16,9 +15,7 @@ import {
   getFirebaseConfigStatus,
   requestPasswordReset,
   signInWithRole,
-  signOutSession,
   subscribeToAuthSession,
-  type AuthSession,
 } from '../lib/firebase';
 
 const OWNER_MODULES = [
@@ -69,11 +66,6 @@ export function OwnerLoginPage() {
       setAuthReady(true);
     });
   }, [navigate]);
-
-  async function handleSignOut() {
-    await signOutSession();
-    setAuthFeedback(null);
-  }
 
   function validateForm(): boolean {
     const errors: { email?: string; password?: string } = {};

@@ -149,6 +149,12 @@ async function getGoogleAccessToken(
     token_uri?: string;
   };
   const projectId = env.FIREBASE_PROJECT_ID || sa.project_id || DEFAULT_PROJECT_ID;
+  // Temporary, non-secret identity diagnostic: never log credential material or tokens.
+  console.info('AUREVO_FIRESTORE_IDENTITY_DIAGNOSTIC', {
+    serviceAccountEmail: sa.client_email || null,
+    credentialProjectId: sa.project_id || null,
+    firestoreProjectId: projectId,
+  });
   const nowSec = Math.floor(Date.now() / 1000);
 
   if (
@@ -506,7 +512,22 @@ class RestFirestoreTxAdapter {
         },
       }),
     });
-    if (!res.ok) return null;
+    if (!res.ok) {
+      const upstreamBody = await res.text().catch(() => '');
+      console.error('Firestore table lookup failed', {
+        restaurantId,
+        tableNumber,
+        status: res.status,
+        statusText: res.statusText,
+        body: upstreamBody.slice(0, 1200),
+      });
+      throw new ApiError(
+        502,
+        'FIRESTORE_TABLE_QUERY_FAILED',
+        `Firestore table lookup failed (HTTP ${res.status}). Check Worker logs for the upstream reason.`,
+        { upstreamStatus: res.status }
+      );
+    }
     const rows = (await res.json()) as Array<{
       document?: { name: string; fields?: Record<string, FirestoreValue> };
     }>;
@@ -517,6 +538,31 @@ class RestFirestoreTxAdapter {
       docs[0];
     const parts = preferred.document!.name.split('/');
     return { id: parts[parts.length - 1] };
+  }
+
+  async listCollection(relPath: string): Promise<Array<{ id: string; data: Record<string, unknown> }>> {
+    const all: Array<{ id: string; data: Record<string, unknown> }> = [];
+    let pageToken = '';
+    for (let page = 0; page < 20; page += 1) {
+      const query = new URLSearchParams({ pageSize: '100' });
+      if (pageToken) query.set('pageToken', pageToken);
+      const res = await fetch(`${this.apiBase}/${relPath}?${query.toString()}`, {
+        headers: { Authorization: `Bearer ${this.accessToken}` },
+      });
+      if (!res.ok) throw new ApiError(502, 'unavailable', `Unable to list ${relPath}.`);
+      const payload = (await res.json()) as {
+        documents?: Array<{ name: string; fields?: Record<string, FirestoreValue> }>;
+        nextPageToken?: string;
+      };
+      for (const document of payload.documents ?? []) {
+        const data: Record<string, unknown> = {};
+        for (const [key, value] of Object.entries(document.fields ?? {})) data[key] = decodeValue(value);
+        all.push({ id: document.name.split('/').pop() || '', data });
+      }
+      pageToken = payload.nextPageToken || '';
+      if (!pageToken) break;
+    }
+    return all;
   }
 
   async runTransaction<T>(fn: (tx: RestTxSession) => Promise<T>): Promise<T> {
@@ -642,6 +688,10 @@ class RestTxSession {
         name: `${this.docBase}/${relPath}`,
         fields: encodeFields(data, this.nowIso),
       },
+      // Firestore REST updates replace the document unless an updateMask is supplied.
+      // Treat tx.update as a field-level patch so untouched fields (especially timestamps)
+      // survive while explicitly supplied nulls and values are still written.
+      updateMask: { fieldPaths: Object.keys(data) },
       currentDocument: updateTime ? { updateTime } : { exists: true },
     });
   }
@@ -684,7 +734,7 @@ function writePosAudit(
   db: RestFirestoreTxAdapter,
   restaurantId: string,
   action: string,
-  entityType: 'tableSession' | 'bill' | 'payment' | 'table',
+  entityType: 'tableSession' | 'bill' | 'payment' | 'table' | 'order',
   entityId: string,
   actorUid: string,
   summary: string,
@@ -997,6 +1047,27 @@ export default {
         throw new ApiError(400, 'invalid-argument', 'JSON object body is required.');
       }
 
+      // Authenticated owner Smart POS workspace snapshot.
+      if (pathname === '/pos/workspace' && request.method === 'POST') {
+        const restaurantId = assertId(body.restaurantId, 'restaurantId');
+        await db.runTransaction(async (tx) => {
+          await authorizeStaff(tx, auth, restaurantId);
+          return true;
+        });
+        const [tables, sessions, bills, orders] = await Promise.all([
+          db.listCollection(`restaurants/${restaurantId}/tables`),
+          db.listCollection(`restaurants/${restaurantId}/tableSessions`),
+          db.listCollection(`restaurants/${restaurantId}/bills`),
+          db.listCollection(`restaurants/${restaurantId}/orders`),
+        ]);
+        return jsonResponse(200, {
+          tables: tables.map((item) => ({ id: item.id, ...item.data })),
+          sessions: sessions.map((item) => ({ id: item.id, ...item.data })),
+          bills: bills.map((item) => ({ id: item.id, ...item.data })),
+          orders: orders.map((item) => ({ id: item.id, ...item.data })),
+        }, cors);
+      }
+
       // 2. Customer Order Creation (`POST /orders`)
       if (pathname === '/orders') {
         const orderReq = normalizeAndValidateOrderBody(body);
@@ -1282,6 +1353,7 @@ export default {
             subtotalMinor += catItem.priceMinor * entry.quantity;
             return {
               menuItemId: entry.menuItemId,
+              categoryId: catItem.categoryId,
               name: catItem.name,
               unitPriceMinor: catItem.priceMinor,
               quantity: entry.quantity,
@@ -1465,6 +1537,125 @@ export default {
 
       // 3. POS Staff Endpoints (`/pos/*`)
       const restaurantId = assertId(body.restaurantId, 'restaurantId');
+
+      if (pathname === '/pos/orders/modify') {
+        const orderId = assertId(body.orderId, 'orderId');
+        const reason = typeof body.reason === 'string' ? body.reason.trim().slice(0, 200) : '';
+        if (reason.length < 3) throw new ApiError(400, 'invalid-argument', 'A cancellation reason (3-200 characters) is required.');
+        if (!Array.isArray(body.items) || body.items.length < 1 || body.items.length > MAX_CART_LINES) {
+          throw new ApiError(400, 'invalid-argument', 'Updated order items are required.');
+        }
+        const desired = new Map<string, number>();
+        for (const entry of body.items) {
+          if (!isPlainObject(entry)) throw new ApiError(400, 'invalid-argument', 'Each updated item must be an object.');
+          const menuItemId = assertId(entry.menuItemId, 'menuItemId');
+          if (typeof entry.quantity !== 'number' || !Number.isInteger(entry.quantity) || entry.quantity < 0 || entry.quantity > MAX_LINE_QUANTITY) {
+            throw new ApiError(400, 'invalid-argument', 'Updated quantities must be whole numbers from 0 to 99.');
+          }
+          if (desired.has(menuItemId)) throw new ApiError(400, 'invalid-argument', 'Duplicate menu item in update request.');
+          desired.set(menuItemId, entry.quantity);
+        }
+
+        const updatedOrder = await db.runTransaction(async (tx) => {
+          const { uid } = await authorizeStaff(tx, auth, restaurantId);
+          const orderSnap = await tx.get(`restaurants/${restaurantId}/orders/${orderId}`);
+          if (!orderSnap.exists) throw new ApiError(404, 'not-found', 'Order not found.');
+          const order = orderSnap.data()!;
+          if (order.restaurantId !== restaurantId) throw new ApiError(403, 'permission-denied', 'Order belongs to another restaurant.');
+          if (order.status !== 'pending' && order.status !== 'confirmed') {
+            throw new ApiError(412, 'failed-precondition', 'Items can only be modified before preparation starts.');
+          }
+          if (order.billId) throw new ApiError(412, 'failed-precondition', 'This order is already included in a bill and cannot be edited.');
+          const sessionId = assertId(order.tableSessionId, 'tableSessionId');
+          const sessionSnap = await tx.get(`restaurants/${restaurantId}/tableSessions/${sessionId}`);
+          if (!sessionSnap.exists) throw new ApiError(404, 'not-found', 'Active table session not found.');
+          const session = sessionSnap.data()!;
+          if (session.restaurantId !== restaurantId || !['open', 'bill_requested'].includes(String(session.status)) || session.activeBillId) {
+            throw new ApiError(412, 'failed-precondition', 'Table session is locked for billing or payment.');
+          }
+          const currentItems = Array.isArray(order.items) ? order.items as Array<Record<string, unknown>> : [];
+          if (!currentItems.length) throw new ApiError(412, 'failed-precondition', 'Order has no editable items.');
+          if (desired.size !== currentItems.length || currentItems.some(item => !desired.has(String(item.menuItemId)))) {
+            throw new ApiError(400, 'invalid-argument', 'Update must include every existing order item.');
+          }
+
+          const originalItems = Array.isArray(order.originalItems) ? order.originalItems : currentItems;
+          const cancellations = Array.isArray(order.itemCancellations) ? [...order.itemCancellations] : [];
+          const nextItems: Array<Record<string, unknown>> = [];
+          let nextSubtotal = 0;
+          let cancelledMinor = 0;
+          const newlyCancelled: Array<Record<string, unknown>> = [];
+          for (const item of currentItems) {
+            const itemId = String(item.menuItemId);
+            const oldQty = Number(item.quantity);
+            const newQty = desired.get(itemId)!;
+            const unitPrice = Number(item.unitPriceMinor);
+            if (!Number.isInteger(oldQty) || oldQty < 1 || !Number.isInteger(unitPrice) || unitPrice < 0) {
+              throw new ApiError(412, 'failed-precondition', 'Existing order line item data is invalid.');
+            }
+            if (newQty > oldQty) throw new ApiError(400, 'invalid-argument', 'An existing order quantity cannot be increased during cancellation.');
+            const removed = oldQty - newQty;
+            if (removed > 0) {
+              const amountMinor = removed * unitPrice;
+              cancelledMinor += amountMinor;
+              newlyCancelled.push({
+                menuItemId: itemId,
+                name: String(item.name || itemId),
+                cancelledQuantity: removed,
+                unitPriceMinor: unitPrice,
+                amountMinor,
+                reason,
+                cancelledByUid: uid,
+                cancelledAt: SERVER_TS_MARKER,
+              });
+            }
+            if (newQty > 0) {
+              nextItems.push({ ...item, quantity: newQty });
+              nextSubtotal += unitPrice * newQty;
+            }
+          }
+          if (!newlyCancelled.length) throw new ApiError(400, 'invalid-argument', 'No item quantity was reduced.');
+          if (!Number.isSafeInteger(nextSubtotal) || !Number.isSafeInteger(cancelledMinor)) {
+            throw new ApiError(400, 'invalid-argument', 'Updated order total exceeds safe limits.');
+          }
+          const allCancelled = nextItems.length === 0;
+          const oldSubtotal = Number(order.subtotalMinor || 0);
+          const oldTax = Number(order.taxMinor || 0);
+          if (!Number.isSafeInteger(oldSubtotal) || oldSubtotal < 0 || !Number.isSafeInteger(oldTax) || oldTax < 0) {
+            throw new ApiError(412, 'failed-precondition', 'Existing order pricing data is invalid.');
+          }
+          // Preserve any previously applied tax proportionally; never silently zero tax on an edit.
+          const nextTax = oldSubtotal > 0 ? Math.round((oldTax * nextSubtotal) / oldSubtotal) : 0;
+          const nextTotal = nextSubtotal + nextTax;
+          if (!Number.isSafeInteger(nextTax) || !Number.isSafeInteger(nextTotal)) {
+            throw new ApiError(400, 'invalid-argument', 'Updated order total exceeds safe limits.');
+          }
+          // Write only changed fields. Rewriting the decoded document would turn Firestore
+          // timestamp values (createdAt, openedAt, etc.) into strings and corrupt reporting.
+          const nextOrder = {
+            originalItems,
+            items: nextItems,
+            itemCancellations: [...cancellations, ...newlyCancelled],
+            subtotalMinor: nextSubtotal,
+            taxMinor: nextTax,
+            totalMinor: nextTotal,
+            status: allCancelled ? 'cancelled' : order.status,
+            updatedAt: SERVER_TS_MARKER,
+          };
+          const nextSession = {
+            runningSubtotalMinor: Math.max(0, Number(session.runningSubtotalMinor || 0) - oldSubtotal + nextSubtotal),
+            activeOrderCount: Math.max(0, Number(session.activeOrderCount || 0) - (allCancelled ? 1 : 0)),
+            updatedAt: SERVER_TS_MARKER,
+          };
+          tx.update(`restaurants/${restaurantId}/orders/${orderId}`, nextOrder, orderSnap.updateTime);
+          tx.update(`restaurants/${restaurantId}/tableSessions/${sessionId}`, nextSession, sessionSnap.updateTime);
+          writePosAudit(tx, db, restaurantId, 'order_items_modified', 'order', orderId, uid,
+            `Cancelled ${newlyCancelled.reduce((sum, item) => sum + Number(item.cancelledQuantity), 0)} item unit(s) from order ${orderId}`,
+            { tableSessionId: sessionId, cancelledMinor, reason, allCancelled });
+          return nextOrder;
+        });
+        return jsonResponse(200, updatedOrder, cors);
+      }
 
       if (pathname === '/pos/sessions/open') {
         const tableId = assertId(body.tableId, 'tableId');

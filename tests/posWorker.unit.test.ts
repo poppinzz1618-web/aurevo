@@ -198,7 +198,7 @@ class InMemoryFirestoreRest {
       if (url === `${apiPrefix}:commit`) {
         const body = JSON.parse(String(init?.body || '{}')) as {
           writes?: Array<{
-            update?: { name: string; fields: Record<string, Record<string, unknown>> };
+            update?: { name: string; fields: Record<string, Record<string, unknown>>; updateMask?: { fieldPaths?: string[] } };
             delete?: string;
             currentDocument?: { exists?: boolean; updateTime?: string };
           }>;
@@ -231,8 +231,14 @@ class InMemoryFirestoreRest {
               ? w.update.name.slice(docPrefix.length)
               : w.update.name;
             this.seq += 1;
+            const incomingFields = decodeFsFields(w.update.fields);
+            const existingFields = this.docs.get(relPath)?.fields ?? {};
+            const fieldPaths = w.update.updateMask?.fieldPaths;
+            const mergedFields = fieldPaths?.length
+              ? { ...existingFields, ...incomingFields }
+              : incomingFields;
             this.docs.set(relPath, {
-              fields: decodeFsFields(w.update.fields),
+              fields: mergedFields,
               updateTime: `2026-11-23T00:01:${String(this.seq).padStart(2, '0')}Z`,
             });
           }

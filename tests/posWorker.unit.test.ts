@@ -792,6 +792,11 @@ describe('Cloudflare Worker (cloudflare-worker/pos-worker.ts) security & billing
     );
     expect(printed.status).toBe(200);
     expect(printed.json.printCount).toBe(1);
+    expect(printed.json.tableReleased).toBe(true);
+    expect(fsMock.getDoc('restaurants/rest_a/tableSessions/' + sessionId)?.status).toBe('closed');
+    expect(fsMock.getDoc('restaurants/rest_a/tables/tbl_01')?.occupancyStatus).toBe('available');
+    expect(fsMock.getDoc('restaurants/rest_a/tables/tbl_01')?.activeSessionId).toBeNull();
+    expect(fsMock.getDoc('restaurants/rest_a/tableActiveLocks/tbl_01')).toBeUndefined();
 
     const closed = await postWorker(
       '/pos/sessions/close',
@@ -812,7 +817,7 @@ describe('Cloudflare Worker (cloudflare-worker/pos-worker.ts) security & billing
         'bill_generated',
         'payment_recorded',
         'bill_printed',
-        'session_closed',
+        'session_closed_after_bill_print',
       ])
     );
   });

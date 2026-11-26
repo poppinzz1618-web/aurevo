@@ -108,6 +108,7 @@ export interface DiningTable {
 
 export interface OrderLineItem {
   menuItemId: string;
+  categoryId?: string;
   name: string;
   unitPriceMinor: number;
   quantity: number;
@@ -118,8 +119,24 @@ export interface Order {
   id: string;
   restaurantId: string;
   tableNumber: string;
+  tableId?: string;
+  tableSessionId?: string;
+  roundNumber?: number;
+  billId?: string | null;
   status: OrderStatus;
   items: OrderLineItem[];
+  /** Immutable first-accepted item snapshot retained for cancellation reporting. */
+  originalItems?: OrderLineItem[];
+  itemCancellations?: Array<{
+    menuItemId: string;
+    name: string;
+    cancelledQuantity: number;
+    unitPriceMinor: number;
+    amountMinor: number;
+    reason: string;
+    cancelledByUid: string;
+    cancelledAt: FirestoreTimestamp;
+  }>;
   subtotalMinor: number;
   taxMinor: number;
   totalMinor: number;

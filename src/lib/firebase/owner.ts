@@ -1,3 +1,5 @@
+import { getToken } from 'firebase/app-check';
+import { ensureAppCheckInitialized } from './app';
 import {
   collection, deleteDoc, doc, getDoc, getDocs, orderBy, query,
   serverTimestamp, setDoc, updateDoc, where,
@@ -90,6 +92,33 @@ export async function saveOwnerTable(restaurantId: string, restaurantSlug: strin
 
 export async function updateOwnerOrderStatus(restaurantId: string, orderId: string, status: Order['status']): Promise<void> {
   await updateDoc(doc(dbForOwner(), tenantPaths.orderDoc(restaurantId, orderId)), { status, updatedAt: serverTimestamp() });
+}
+
+export async function modifyOwnerOrderItems(
+  restaurantId: string,
+  orderId: string,
+  items: Array<{ menuItemId: string; quantity: number }>,
+  reason: string,
+): Promise<void> {
+  const services = getFirebaseServices();
+  const user = services?.auth.currentUser;
+  if (!services || !user) throw new Error('Sign in as a restaurant owner first.');
+  const apiUrl = (import.meta.env as ImportMetaEnv & { VITE_AUREVO_ORDER_API_URL?: string }).VITE_AUREVO_ORDER_API_URL?.trim();
+  if (!apiUrl) throw new Error('Secure AUREVO Order API is not configured.');
+  const appCheck = services.appCheck ?? ensureAppCheckInitialized(services.app);
+  if (!appCheck) throw new Error('Firebase App Check is not initialized.');
+  const [idToken, appCheckToken] = await Promise.all([user.getIdToken(), getToken(appCheck)]);
+  const response = await fetch(`${apiUrl.replace(/\/+$/, '')}/pos/orders/modify`, {
+    method: 'POST',
+    headers: {
+      Authorization: `Bearer ${idToken}`,
+      'X-Firebase-AppCheck': appCheckToken.token,
+      'Content-Type': 'application/json',
+    },
+    body: JSON.stringify({ restaurantId, orderId, items, reason }),
+  });
+  const payload = await response.json().catch(() => ({})) as { error?: { message?: string } };
+  if (!response.ok) throw new Error(payload.error?.message || 'Unable to update order items.');
 }
 
 export async function createOwnerSupportTicket(restaurantId: string, uid: string, subject: string): Promise<void> {

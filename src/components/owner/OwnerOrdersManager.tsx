@@ -109,6 +109,20 @@ export function OwnerOrdersManager({ restaurantId }: OwnerOrdersManagerProps) {
     [orders]
   );
 
+  async function handleSaveItems(order: Order) {
+    setUpdateError(null);
+    const items = order.items.map((line) => ({ menuItemId: line.menuItemId, quantity: Number(editQuantities[line.menuItemId] ?? line.quantity) }));
+    if (items.some((line) => !Number.isInteger(line.quantity) || line.quantity < 0 || line.quantity > 99)) { setUpdateError('Enter a valid remaining quantity for every item.'); return; }
+    if (items.every((line, index) => line.quantity === order.items[index].quantity)) { setUpdateError('No item quantity changes were made.'); return; }
+    if (cancelReason.trim().length < 3) { setUpdateError('Enter a cancellation reason (at least 3 characters).'); return; }
+    setUpdatingOrderId(order.id);
+    try {
+      await modifyOwnerOrderItems(restaurantId, order.id, items, cancelReason.trim());
+      setEditingOrderId(null); setEditQuantities({}); setCancelReason('');
+    } catch (error) { setUpdateError(error instanceof Error ? error.message : 'Unable to update order items.'); }
+    finally { setUpdatingOrderId(null); }
+  }
+
   async function handleStatusTransition(
     order: Order,
     nextStatus: OrderStatus

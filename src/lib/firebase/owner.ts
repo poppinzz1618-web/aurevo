@@ -108,7 +108,7 @@ export async function modifyOwnerOrderItems(
   const appCheck = services.appCheck ?? ensureAppCheckInitialized(services.app);
   if (!appCheck) throw new Error('Firebase App Check is not initialized.');
   const [idToken, appCheckToken] = await Promise.all([user.getIdToken(), getToken(appCheck)]);
-  const response = await fetch(`${apiUrl.replace(/\\/+$/, '')}/pos/orders/modify`, {
+  const response = await fetch(`${apiUrl.replace(/\/+$/, '')}/pos/orders/modify`, {
     method: 'POST',
     headers: {
       Authorization: `Bearer ${idToken}`,

@@ -1,5 +1,5 @@
 import { useEffect, useState, type FormEvent } from 'react';
-import { Link } from 'react-router-dom';
+import { Link, useNavigate } from 'react-router-dom';
 import {
   AlertCircle,
   CheckCircle2,
@@ -42,6 +42,8 @@ const OWNER_MODULES = [
 ];
 
 export function OwnerLoginPage() {
+  const navigate = useNavigate();
+  const [authReady, setAuthReady] = useState(false);
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
@@ -65,11 +67,13 @@ export function OwnerLoginPage() {
         nextSession.restaurantId
       ) {
         setSession(nextSession);
+        navigate('/owner/dashboard', { replace: true });
       } else {
         setSession(null);
       }
+      setAuthReady(true);
     });
-  }, []);
+  }, [navigate]);
 
   async function handleSignOut() {
     await signOutSession();
@@ -112,6 +116,7 @@ export function OwnerLoginPage() {
     }
 
     setSession(result.data);
+    navigate('/owner/dashboard', { replace: true });
     setAuthFeedback({
       tone: 'success',
       title: 'Authenticated as Restaurant Owner',
@@ -151,6 +156,17 @@ export function OwnerLoginPage() {
       title: 'Password Reset Sent',
       detail: `If an account exists for ${result.data.sentTo}, a reset email has been dispatched.`,
     });
+  }
+
+  if (!authReady || session) {
+    return (
+      <section className="min-h-[60vh] bg-[#F7F9FB] px-5 py-16">
+        <div className="mx-auto max-w-xl rounded-xl border border-[#E2E8F0] bg-white p-6 text-center shadow-sm">
+          <p className="font-semibold text-[#071D35]">{session ? 'Opening your restaurant workspace…' : 'Checking your secure sign-in session…'}</p>
+          <p className="mt-2 text-sm text-[#617488]">You only need to sign in again after you sign out or your session expires.</p>
+        </div>
+      </section>
+    );
   }
 
   return (

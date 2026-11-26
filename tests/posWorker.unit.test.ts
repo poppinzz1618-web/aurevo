@@ -792,6 +792,11 @@ describe('Cloudflare Worker (cloudflare-worker/pos-worker.ts) security & billing
     );
     expect(printed.status).toBe(200);
     expect(printed.json.printCount).toBe(1);
+    expect(printed.json.tableReleased).toBe(true);
+    expect(fsMock.getDoc('restaurants/rest_a/tableSessions/' + sessionId)?.status).toBe('closed');
+    expect(fsMock.getDoc('restaurants/rest_a/tables/tbl_01')?.occupancyStatus).toBe('available');
+    expect(fsMock.getDoc('restaurants/rest_a/tables/tbl_01')?.activeSessionId).toBeNull();
+    expect(fsMock.getDoc('restaurants/rest_a/tableActiveLocks/tbl_01')).toBeUndefined();
 
     const closed = await postWorker(
       '/pos/sessions/close',
@@ -800,6 +805,40 @@ describe('Cloudflare Worker (cloudflare-worker/pos-worker.ts) security & billing
     );
     expect(closed.status).toBe(200);
     expect(closed.json.status).toBe('closed');
+
+    // A fresh table session can be billed and released without any payment API call.
+    const nextOrder = await postWorker(
+      '/orders',
+      {
+        restaurantId: 'rest_a',
+        tableNumber: '01',
+        items: [{ menuItemId: 'item_chai', quantity: 1 }],
+        idempotencyKey: 'next_customer_order_001',
+      }
+    );
+    expect(nextOrder.status).toBe(200);
+    const nextSessionId = String(nextOrder.json.tableSessionId);
+    const unpaidBill = await postWorker(
+      '/pos/bills/generate',
+      {
+        restaurantId: 'rest_a',
+        tableSessionId: nextSessionId,
+        idempotencyKey: 'bill_no_payment_001',
+      },
+      ownerOpts
+    );
+    expect(unpaidBill.status).toBe(200);
+    const unpaidBillId = String((unpaidBill.json.bill as { id: string }).id);
+    const printedWithoutPayment = await postWorker(
+      '/pos/bills/printed',
+      { restaurantId: 'rest_a', billId: unpaidBillId },
+      ownerOpts
+    );
+    expect(printedWithoutPayment.status).toBe(200);
+    expect(printedWithoutPayment.json.tableReleased).toBe(true);
+    expect(fsMock.getDoc('restaurants/rest_a/tableSessions/' + nextSessionId)?.status).toBe('closed');
+    expect(fsMock.getDoc('restaurants/rest_a/tables/tbl_01')?.occupancyStatus).toBe('available');
+    expect(fsMock.getDoc('restaurants/rest_a/tableActiveLocks/tbl_01')).toBeUndefined();
 
     // Audit trail contains tenant-scoped server logs for session, void, bill, payment, print, close
     const auditActions = fsMock
@@ -812,7 +851,7 @@ describe('Cloudflare Worker (cloudflare-worker/pos-worker.ts) security & billing
         'bill_generated',
         'payment_recorded',
         'bill_printed',
-        'session_closed',
+        'session_closed_after_bill_print',
       ])
     );
   });

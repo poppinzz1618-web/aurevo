@@ -2248,6 +2248,22 @@ export default {
           if (bData.restaurantId && bData.restaurantId !== restaurantId) {
             throw new ApiError(403, 'permission-denied', 'Bill belongs to another restaurant.');
           }
+
+          const sessionId = assertId(bData.tableSessionId, 'bill.tableSessionId');
+          const sSnap = await tx.get(`restaurants/${restaurantId}/tableSessions/${sessionId}`);
+          if (!sSnap.exists) throw new ApiError(404, 'not-found', 'Bill table session not found.');
+          const sData = sSnap.data()!;
+          if (sData.restaurantId !== restaurantId || sData.activeBillId !== billId) {
+            throw new ApiError(412, 'failed-precondition', 'Bill is not the active bill for this table session.');
+          }
+
+          const tableId = assertId(sData.tableId, 'session.tableId');
+          const [tSnap, lSnap] = await Promise.all([
+            tx.get(`restaurants/${restaurantId}/tables/${tableId}`),
+            tx.get(`restaurants/${restaurantId}/tableActiveLocks/${tableId}`),
+          ]);
+          if (!tSnap.exists) throw new ApiError(404, 'not-found', 'Bill table not found.');
+
           const nextCount = Number(bData.printCount || 0) + 1;
           const next = {
             ...bData,
@@ -2256,6 +2272,48 @@ export default {
             updatedAt: SERVER_TS_MARKER,
           };
           tx.update(`restaurants/${restaurantId}/bills/${billId}`, next, bSnap.updateTime);
+
+          // Printing the final bill ends this table session; payment is handled outside AUREVO.
+          if (sData.status !== 'closed' && sData.status !== 'voided') {
+            tx.update(
+              `restaurants/${restaurantId}/tableSessions/${sessionId}`,
+              {
+                ...sData,
+                status: 'closed',
+                closedAt: SERVER_TS_MARKER,
+                closedByUid: uid,
+                updatedAt: SERVER_TS_MARKER,
+              },
+              sSnap.updateTime
+            );
+            if (lSnap.exists && lSnap.data()?.sessionId === sessionId) {
+              tx.delete(`restaurants/${restaurantId}/tableActiveLocks/${tableId}`);
+            }
+            if (tSnap.data()?.activeSessionId === sessionId) {
+              tx.update(
+                `restaurants/${restaurantId}/tables/${tableId}`,
+                {
+                  ...tSnap.data()!,
+                  activeSessionId: null,
+                  occupancyStatus: 'available',
+                  updatedAt: SERVER_TS_MARKER,
+                },
+                tSnap.updateTime
+              );
+            }
+            writePosAudit(
+              tx,
+              db,
+              restaurantId,
+              'session_closed_after_bill_print',
+              'tableSession',
+              sessionId,
+              uid,
+              `Released Table ${String(sData.tableNumber ?? '')} after final bill print; payment remains outside AUREVO`,
+              { tableId, billId }
+            );
+          }
+
           writePosAudit(
             tx,
             db,
@@ -2266,11 +2324,12 @@ export default {
             uid,
             `${nextCount > 1 ? 'Reprinted' : 'Printed'} bill ${String(bData.billNumber ?? billId)} (count ${nextCount})`,
             {
-              tableSessionId: bData.tableSessionId ?? null,
+              tableSessionId: sessionId,
               printCount: nextCount,
+              tableReleased: sData.status !== 'closed' && sData.status !== 'voided',
             }
           );
-          return next;
+          return { ...next, tableReleased: sData.status !== 'closed' && sData.status !== 'voided' };
         });
         return jsonResponse(200, updated, cors);
       }
@@ -2505,7 +2564,7 @@ export default {
               throw new ApiError(
                 412,
                 'failed-precondition',
-                'Generate and settle consolidated bill first.'
+                'Generate the consolidated bill before releasing this table.'
               );
             }
             const bSnap = await tx.get(
@@ -2517,14 +2576,12 @@ export default {
               bData.restaurantId !== restaurantId ||
               bData.tableSessionId !== sessionId ||
               bData.status === 'voided' ||
-              bData.paymentStatus !== 'paid' ||
-              bData.balanceDueMinor !== 0 ||
-              Number(bData.paidMinor || 0) < Number(bData.totalMinor || 0)
+              Number(bData.printCount || 0) < 1
             ) {
               throw new ApiError(
                 412,
                 'failed-precondition',
-                'Cannot close table session until full payment is confirmed.'
+                'Print the final consolidated bill before releasing this table.'
               );
             }
           }

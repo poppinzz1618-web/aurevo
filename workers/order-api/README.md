@@ -41,14 +41,14 @@ Every `/pos/*` route requires an authorized `restaurant_owner` (`auth.restaurant
   - Enforces `requestHash` idempotency via `posIdempotency` (`409` on payload mismatch)
   - Computes flat/percent discounts, service charge, GST/tax breakdown, and rounding strictly server-side, then logs `bill_generated`.
 - `POST /pos/bills/printed`
-  Atomically increments server-verified `printCount` and `lastPrintedAt` for receipt `REPRINT` headers and logs `bill_printed`.
+  Atomically increments server-verified `printCount` and `lastPrintedAt`, closes the printed bill's table session, deletes its active table lock, and marks the table `available`. Payment is handled by restaurant staff outside AUREVO; printing does not wait for or record payment. Reprints of an already closed session do not affect a newer session on the same table.
 - `POST /pos/payments/record`
   Records `cash`, `upi`, or `card` payments against an active non-voided, non-superseded bill:
   - Rejects forbidden raw card fields (`cardNumber`, `cvv`, `pan`, `pin`, etc.)
   - Validates positive safe integer `amountMinor <= 100_000_000` (and optional `tenderedMinor >= amountMinor`)
   - Enforces `requestHash` idempotency (`409` on payload mismatch), updates `paidMinor` / `balanceDueMinor` / `paymentStatus`, and logs `payment_recorded`.
 - `POST /pos/sessions/close`
-  Enforces payment-gated session closure (`paymentStatus === 'paid' && balanceDueMinor === 0` whenever `activeOrderCount > 0`), releases `tableActiveLocks/{tableId}`, resets table `occupancyStatus` to `'available'`, and logs `session_closed` (or `session_voided` for empty walk-in sessions).
+  Retained as a staff utility for closing a session after its final bill has been printed. Normal checkout closes the session automatically through `/pos/bills/printed`; no payment status or payment confirmation is required in AUREVO.
 
 ---
 

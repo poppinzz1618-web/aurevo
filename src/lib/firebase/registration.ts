@@ -33,7 +33,7 @@ async function callRegistrationWorker<T>(path: string, body: Record<string, unkn
   if (!user) throw new Error('Please sign in to continue.');
   if (!services.appCheck) throw new Error('App Check is not initialized. Refresh and try again.');
   const [idToken, appCheckToken] = await Promise.all([
-    user.getIdToken(),
+    user.getIdToken(true),
     getToken(services.appCheck, false),
   ]);
   const baseUrl = import.meta.env.VITE_AUREVO_ORDER_API_URL?.trim();

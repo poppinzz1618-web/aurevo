@@ -215,13 +215,17 @@ async function getGoogleAccessToken(
 }
 
 
-async function lookupAuthAccount(accessToken: string, uid: string): Promise<{ email: string; emailVerified: boolean; customClaims: Record<string, unknown> }> {
+async function lookupAuthAccount(accessToken: string, projectId: string, uid: string): Promise<{ email: string; emailVerified: boolean; customClaims: Record<string, unknown> }> {
   const response = await fetch('https://identitytoolkit.googleapis.com/v1/accounts:lookup', {
     method: 'POST',
     headers: { Authorization: `Bearer ${accessToken}`, 'Content-Type': 'application/json' },
-    body: JSON.stringify({ localId: [uid] }),
+    body: JSON.stringify({ localId: [uid], targetProjectId: projectId }),
   });
-  if (!response.ok) throw new ApiError(502, 'unavailable', 'Unable to verify the Firebase owner account.');
+  if (!response.ok) {
+    const upstream = await response.json().catch(() => null) as { error?: { status?: string; message?: string } } | null;
+    console.error('Firebase owner account lookup failed', { status: response.status, upstreamStatus: upstream?.error?.status || null, upstreamMessage: upstream?.error?.message || null });
+    throw new ApiError(502, 'unavailable', 'Unable to verify the Firebase owner account.', { upstreamStatus: response.status, upstreamCode: upstream?.error?.status || 'UNKNOWN' });
+  }
   const payload = await response.json() as { users?: Array<{ email?: string; emailVerified?: boolean; customAttributes?: string }> };
   const account = payload.users?.[0];
   if (!account) throw new ApiError(404, 'not-found', 'Firebase owner account not found.');
@@ -232,11 +236,11 @@ async function lookupAuthAccount(accessToken: string, uid: string): Promise<{ em
   return { email: String(account.email || '').trim().toLowerCase(), emailVerified: account.emailVerified === true, customClaims };
 }
 
-async function writeAuthCustomClaims(accessToken: string, uid: string, claims: Record<string, unknown>): Promise<void> {
+async function writeAuthCustomClaims(accessToken: string, projectId: string, uid: string, claims: Record<string, unknown>): Promise<void> {
   const response = await fetch('https://identitytoolkit.googleapis.com/v1/accounts:update', {
     method: 'POST',
     headers: { Authorization: `Bearer ${accessToken}`, 'Content-Type': 'application/json' },
-    body: JSON.stringify({ localId: uid, customAttributes: JSON.stringify(claims) }),
+    body: JSON.stringify({ localId: uid, customAttributes: JSON.stringify(claims), targetProjectId: projectId }),
   });
   if (!response.ok) throw new ApiError(502, 'unavailable', 'Unable to update Firebase owner permissions.');
 }
@@ -1154,7 +1158,7 @@ export default {
           return jsonResponse(200, { status: 'rejected' }, cors);
         }
         const applicantUid = assertId(requestSnap.applicantUid, 'applicantUid');
-        const account = await lookupAuthAccount(accessToken, applicantUid);
+        const account = await lookupAuthAccount(accessToken, projectId, applicantUid);
         if (account.email !== String(requestSnap.email || '').trim().toLowerCase() || !account.emailVerified) {
           throw new ApiError(412, 'failed-precondition', 'Applicant email verification is no longer valid.');
         }
@@ -1170,7 +1174,7 @@ export default {
         if (!selectedSlug) throw new ApiError(409, 'resource-exhausted', 'Unable to allocate a unique restaurant URL slug.');
         const oldClaims = account.customClaims;
         const nextClaims = { ...oldClaims, role: 'restaurant_owner', restaurantId };
-        await writeAuthCustomClaims(accessToken, applicantUid, nextClaims);
+        await writeAuthCustomClaims(accessToken, projectId, applicantUid, nextClaims);
         try {
           await db.runTransaction(async (tx) => {
             const [freshRequest, slugSnap, restaurantSnap, userSnap] = await Promise.all([
@@ -1204,7 +1208,7 @@ export default {
             return true;
           });
         } catch (error) {
-          await writeAuthCustomClaims(accessToken, applicantUid, oldClaims).catch(() => {});
+          await writeAuthCustomClaims(accessToken, projectId, applicantUid, oldClaims).catch(() => {});
           throw error;
         }
         return jsonResponse(200, { status: 'approved', restaurantId, slug: selectedSlug }, cors);

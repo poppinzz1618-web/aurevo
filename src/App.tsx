@@ -3,6 +3,7 @@ import { PublicLayout } from './components/layout/PublicLayout';
 import { LandingPage } from './pages/LandingPage';
 import { CustomerMenuEntryPage } from './pages/CustomerMenuEntryPage';
 import { OwnerLoginPage } from './pages/OwnerLoginPage';
+import { OwnerRegistrationPage } from './pages/OwnerRegistrationPage';
 import { OwnerDashboardPage } from './pages/OwnerDashboardPage';
 import { SuperAdminLoginPage } from './pages/SuperAdminLoginPage';
 import { SuperAdminDashboardPage } from './pages/SuperAdminDashboardPage';
@@ -24,6 +25,7 @@ export default function App() {
           {/* Interface 02: Restaurant Owner Portal Entry Points */}
           <Route path="/owner" element={<Navigate to="/owner/login" replace />} />
           <Route path="/owner/login" element={<OwnerLoginPage />} />
+          <Route path="/owner/register" element={<OwnerRegistrationPage />} />
           <Route path="/owner/dashboard" element={<OwnerDashboardPage />} />
 
           {/* Interface 03: AUREVO Super Admin Entry Points */}

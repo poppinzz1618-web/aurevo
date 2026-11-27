@@ -170,6 +170,8 @@ export function OwnerLoginPage() {
                 </div>
               </div>
 
+              <p className="text-sm text-[#617488]">New restaurant? <Link to="/owner/register" className="font-semibold text-[#007E6B] underline">Register your restaurant</Link></p>
+
               {!firebaseStatus.isConfigured && (
                 <div
                   role="status"

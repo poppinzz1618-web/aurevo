@@ -257,8 +257,12 @@ function cleanRegistrationText(value: unknown, label: string, max: number, requi
 }
 
 function registrationSlug(value: string): string {
-  const slug = value.normalize('NFKD').replace(/[\\u0300-\\u036f]/g, '').toLowerCase()
-    .replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 65);
+  // Strip only Unicode combining marks; do not consume ordinary ASCII letters.
+  const normalized = value.normalize('NFKD').replace(/[\u0300-\u036f]/g, '');
+  const slug = normalized.toLowerCase()
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-+|-+$/g, '')
+    .slice(0, 65);
   if (slug.length < 2) throw new ApiError(400, 'invalid-argument', 'Restaurant name must produce a valid public URL.');
   return slug;
 }

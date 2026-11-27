@@ -33,6 +33,7 @@ export interface FirebaseServices {
   appCheck: AppCheck | null;
   auth: Auth;
   db: Firestore;
+  functions: Functions;
   storage: FirebaseStorage | null;
 }
 
@@ -141,6 +142,7 @@ export function getFirebaseServices(
     const appCheck = ensureAppCheckInitialized(app, envSource);
     const auth = getAuth(app);
     const db = getFirestore(app);
+    const functions = getFunctions(app, status.functionsRegion);
     const storage = options.storageBucket ? getStorage(app) : null;
 
     if (status.useEmulators && !emulatorsConnected) {
@@ -154,6 +156,9 @@ export function getFirebaseServices(
       if (status.emulatorHost && status.firestoreEmulatorPort) {
         connectFirestoreEmulator(db, status.emulatorHost, status.firestoreEmulatorPort);
       }
+      if (status.emulatorHost && status.functionsEmulatorPort) {
+        connectFunctionsEmulator(functions, status.emulatorHost, status.functionsEmulatorPort);
+      }
       if (storage && status.emulatorHost && status.storageEmulatorPort) {
         connectStorageEmulator(storage, status.emulatorHost, status.storageEmulatorPort);
       }
@@ -161,7 +166,7 @@ export function getFirebaseServices(
     }
 
     lastInitError = null;
-    const services: FirebaseServices = { app, appCheck, auth, db, storage };
+    const services: FirebaseServices = { app, appCheck, auth, db, functions, storage };
     if (!envSource) {
       cachedServices = services;
     }

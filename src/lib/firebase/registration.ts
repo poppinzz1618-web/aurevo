@@ -22,7 +22,11 @@ export interface RestaurantRegistrationRequest {
 
 interface WorkerResponse<T> {
   ok?: boolean;
-  error?: { message?: string };
+  error?: {
+    code?: string;
+    message?: string;
+    details?: { upstreamStatus?: number; upstreamCode?: string };
+  };
   [key: string]: unknown;
 }
 
@@ -49,7 +53,14 @@ async function callRegistrationWorker<T>(path: string, body: Record<string, unkn
   });
   const payload = await response.json() as WorkerResponse<T>;
   if (!response.ok || payload.ok === false) {
-    throw new Error(payload.error?.message || 'AUREVO backend request failed.');
+    const message = payload.error?.message || 'AUREVO backend request failed.';
+    const details = payload.error?.details;
+    const diagnostic = details?.upstreamCode
+      ? ` (Firebase diagnostic: ${details.upstreamCode}, HTTP ${details.upstreamStatus ?? response.status})`
+      : payload.error?.code
+        ? ` (Error code: ${payload.error.code}, HTTP ${response.status})`
+        : ` (HTTP ${response.status})`;
+    throw new Error(message + diagnostic);
   }
   return payload as T;
 }

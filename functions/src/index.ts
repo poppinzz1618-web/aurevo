@@ -132,6 +132,8 @@ export const decideRestaurantRegistration = onCall({ region: 'asia-south1', enfo
     if (attempt === 20) throw new HttpsError('resource-exhausted', 'Unable to allocate a unique restaurant URL slug.');
   }
   const previousClaims = owner.customClaims ?? {};
+  const previousUserSnapshot = await userRef.get();
+  const previousUserData = previousUserSnapshot.exists ? previousUserSnapshot.data() : null;
   const now = FieldValue.serverTimestamp();
   await db.runTransaction(async (tx) => {
     const [freshRequest, freshSlug, freshRestaurant] = await Promise.all([
@@ -169,7 +171,11 @@ export const decideRestaurantRegistration = onCall({ region: 'asia-south1', enfo
   } catch (error) {
     await db.recursiveDelete(restaurantRef);
     await slugRef.delete();
-    await userRef.delete();
+    if (previousUserSnapshot.exists && previousUserData) {
+      await userRef.set(previousUserData);
+    } else {
+      await userRef.delete();
+    }
     await requestRef.update({
       status: 'pending_review', reviewedBy: FieldValue.delete(),
       reviewedAt: FieldValue.delete(), restaurantId: FieldValue.delete(),

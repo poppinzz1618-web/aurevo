@@ -224,7 +224,7 @@ async function lookupAuthAccount(accessToken: string, projectId: string, uid: st
   if (!response.ok) {
     const rawBody = await response.text().catch(() => '');
     let upstream: { error?: { code?: number | string; status?: string; message?: string; details?: unknown[] } } | null = null;
-    try { upstream = JSON.parse(rawBody) as typeof upstream; } catch { upstream = null; }
+    try { const parsed: unknown = JSON.parse(rawBody); upstream = parsed as { error?: { code?: number | string; status?: string; message?: string; details?: unknown[] } }; } catch { upstream = null; }
     const upstreamCode = String(upstream?.error?.status || upstream?.error?.code || 'UNKNOWN');
     const upstreamMessage = String(upstream?.error?.message || rawBody || 'No response body').replace(/\s+/g, ' ').slice(0, 400);
     console.error('Firebase owner account lookup failed', { status: response.status, upstreamCode, upstreamMessage });

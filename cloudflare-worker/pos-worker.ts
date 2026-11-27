@@ -216,7 +216,7 @@ async function getGoogleAccessToken(
 
 
 async function lookupAuthAccount(accessToken: string, projectId: string, uid: string): Promise<{ email: string; emailVerified: boolean; customClaims: Record<string, unknown> }> {
-  const response = await fetch('https://identitytoolkit.googleapis.com/v1/projects/${encodeURIComponent(projectId)}/accounts:lookup', {
+  const response = await fetch(`https://identitytoolkit.googleapis.com/v1/projects/${encodeURIComponent(projectId)}/accounts:lookup`, {
     method: 'POST',
     headers: { Authorization: `Bearer ${accessToken}`, 'Content-Type': 'application/json' },
     body: JSON.stringify({ localId: [uid], targetProjectId: projectId }),
@@ -237,7 +237,7 @@ async function lookupAuthAccount(accessToken: string, projectId: string, uid: st
 }
 
 async function writeAuthCustomClaims(accessToken: string, projectId: string, uid: string, claims: Record<string, unknown>): Promise<void> {
-  const response = await fetch('https://identitytoolkit.googleapis.com/v1/projects/${encodeURIComponent(projectId)}/accounts:update', {
+  const response = await fetch(`https://identitytoolkit.googleapis.com/v1/projects/${encodeURIComponent(projectId)}/accounts:update`, {
     method: 'POST',
     headers: { Authorization: `Bearer ${accessToken}`, 'Content-Type': 'application/json' },
     body: JSON.stringify({ localId: uid, customAttributes: JSON.stringify(claims), targetProjectId: projectId }),

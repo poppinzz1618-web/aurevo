@@ -171,7 +171,7 @@ async function getGoogleAccessToken(
     utf8Bytes(
       JSON.stringify({
         iss: sa.client_email,
-        scope: 'https://www.googleapis.com/auth/datastore',
+        scope: 'https://www.googleapis.com/auth/datastore https://www.googleapis.com/auth/identitytoolkit',
         aud: sa.token_uri || 'https://oauth2.googleapis.com/token',
         iat: nowSec,
         exp: nowSec + 3600,
@@ -212,6 +212,47 @@ async function getGoogleAccessToken(
     expiresAtMs: Date.now() + (tokenJson.expires_in ?? 3600) * 1000,
   };
   return { token: tokenJson.access_token, projectId };
+}
+
+
+async function lookupAuthAccount(accessToken: string, uid: string): Promise<{ email: string; emailVerified: boolean; customClaims: Record<string, unknown> }> {
+  const response = await fetch('https://identitytoolkit.googleapis.com/v1/accounts:lookup', {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${accessToken}`, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ localId: [uid] }),
+  });
+  if (!response.ok) throw new ApiError(502, 'unavailable', 'Unable to verify the Firebase owner account.');
+  const payload = await response.json() as { users?: Array<{ email?: string; emailVerified?: boolean; customAttributes?: string }> };
+  const account = payload.users?.[0];
+  if (!account) throw new ApiError(404, 'not-found', 'Firebase owner account not found.');
+  let customClaims: Record<string, unknown> = {};
+  if (account.customAttributes) {
+    try { customClaims = JSON.parse(account.customAttributes) as Record<string, unknown>; } catch { throw new ApiError(502, 'unavailable', 'Owner custom claims are malformed.'); }
+  }
+  return { email: String(account.email || '').trim().toLowerCase(), emailVerified: account.emailVerified === true, customClaims };
+}
+
+async function writeAuthCustomClaims(accessToken: string, uid: string, claims: Record<string, unknown>): Promise<void> {
+  const response = await fetch('https://identitytoolkit.googleapis.com/v1/accounts:update', {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${accessToken}`, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ localId: uid, customAttributes: JSON.stringify(claims) }),
+  });
+  if (!response.ok) throw new ApiError(502, 'unavailable', 'Unable to update Firebase owner permissions.');
+}
+
+function cleanRegistrationText(value: unknown, label: string, max: number, required = false): string {
+  if (typeof value !== 'string') throw new ApiError(400, 'invalid-argument', `${label} must be text.`);
+  const result = value.trim();
+  if ((required && !result) || result.length > max) throw new ApiError(400, 'invalid-argument', `${label}${required ? ' is required.' : ' is too long.'}`);
+  return result;
+}
+
+function registrationSlug(value: string): string {
+  const slug = value.normalize('NFKD').replace(/[\\u0300-\\u036f]/g, '').toLowerCase()
+    .replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 65);
+  if (slug.length < 2) throw new ApiError(400, 'invalid-argument', 'Restaurant name must produce a valid public URL.');
+  return slug;
 }
 
 async function fetchJwksKeys(jwksUrl: string): Promise<JsonWebKey[]> {
@@ -290,7 +331,7 @@ async function verifyRs256Jwt(
 async function verifyFirebaseIdToken(
   authHeader: string | null,
   projectId: string
-): Promise<{ uid: string; role: string | null; restaurantId: string | null }> {
+): Promise<{ uid: string; role: string | null; restaurantId: string | null; email: string; emailVerified: boolean }> {
   if (!authHeader || !authHeader.startsWith('Bearer ')) {
     throw new ApiError(401, 'unauthenticated', 'Authorization Bearer token is required.');
   }
@@ -311,6 +352,8 @@ async function verifyFirebaseIdToken(
     uid: payload.sub,
     role: typeof payload.role === 'string' ? payload.role : null,
     restaurantId: typeof payload.restaurantId === 'string' ? payload.restaurantId : null,
+    email: typeof payload.email === 'string' ? payload.email.trim().toLowerCase() : '',
+    emailVerified: payload.email_verified === true,
   };
 }
 
@@ -1045,6 +1088,126 @@ export default {
       const body = (await request.json().catch(() => null)) as Record<string, unknown> | null;
       if (!isPlainObject(body)) {
         throw new ApiError(400, 'invalid-argument', 'JSON object body is required.');
+      }
+
+
+      // Spark-safe Owner Portal registration endpoints (no Cloud Functions required).
+      if (pathname === '/registration/submit') {
+        if (!auth.emailVerified || !auth.email) throw new ApiError(412, 'failed-precondition', 'Verify your email address before submitting a restaurant request.');
+        if (auth.role === 'super_admin' || auth.role === 'restaurant_owner') throw new ApiError(409, 'already-exists', 'This account is already assigned to a platform role.');
+        const payload = {
+          applicantUid: auth.uid, email: auth.email,
+          restaurantName: cleanRegistrationText(body.restaurantName, 'Restaurant name', 120, true),
+          ownerName: cleanRegistrationText(body.ownerName, 'Owner name', 100, true),
+          phone: cleanRegistrationText(body.phone, 'Phone', 32, true),
+          address: cleanRegistrationText(body.address, 'Restaurant address', 500, true),
+          description: cleanRegistrationText(body.description ?? '', 'Description', 1000),
+          gstin: cleanRegistrationText(body.gstin ?? '', 'GSTIN', 15),
+          legalBusinessName: cleanRegistrationText(body.legalBusinessName ?? '', 'Legal business name', 150),
+          gstAddress: cleanRegistrationText(body.gstAddress ?? '', 'GST registered address', 500),
+          logoUrl: cleanRegistrationText(body.logoUrl ?? '', 'Logo URL', 1024),
+        };
+        if (payload.gstin && !/^[0-9A-Z]{15}$/.test(payload.gstin)) throw new ApiError(400, 'invalid-argument', 'Enter a valid 15-character GSTIN.');
+        const existing = await db.listCollection('restaurantRegistrationRequests');
+        if (existing.some((item) => item.data.applicantUid === auth.uid && item.data.status === 'pending_review')) {
+          throw new ApiError(409, 'already-exists', 'You already have a registration request awaiting review.');
+        }
+        const requestId = db.randomId();
+        await db.runTransaction(async (tx) => {
+          tx.create(`restaurantRegistrationRequests/${requestId}`, {
+            ...payload, status: 'pending_review', createdAt: SERVER_TS_MARKER, updatedAt: SERVER_TS_MARKER,
+          });
+          return true;
+        });
+        return jsonResponse(200, { requestId, status: 'pending_review' }, cors);
+      }
+
+      if (pathname === '/registration/list') {
+        if (auth.role !== 'super_admin' || !auth.emailVerified) throw new ApiError(403, 'permission-denied', 'Verified Super Admin access is required.');
+        const requests = await db.listCollection('restaurantRegistrationRequests');
+        requests.sort((a, b) => String(b.data.createdAt || '').localeCompare(String(a.data.createdAt || '')));
+        return jsonResponse(200, { requests: requests.slice(0, 100).map((item) => ({ id: item.id, ...item.data })) }, cors);
+      }
+
+      if (pathname === '/registration/decision') {
+        if (auth.role !== 'super_admin' || !auth.emailVerified) throw new ApiError(403, 'permission-denied', 'Verified Super Admin access is required.');
+        const requestId = assertId(body.requestId, 'requestId');
+        const decision = body.decision;
+        if (decision !== 'approve' && decision !== 'reject') throw new ApiError(400, 'invalid-argument', 'Decision must be approve or reject.');
+        const requestSnap = await db.runTransaction(async (tx) => {
+          const snap = await tx.get(`restaurantRegistrationRequests/${requestId}`);
+          if (!snap.exists) throw new ApiError(404, 'not-found', 'Registration request was not found.');
+          const application = snap.data()!;
+          if (application.status !== 'pending_review') throw new ApiError(412, 'failed-precondition', 'This request has already been reviewed.');
+          return application;
+        });
+        if (decision === 'reject') {
+          await db.runTransaction(async (tx) => {
+            const snap = await tx.get(`restaurantRegistrationRequests/${requestId}`);
+            if (!snap.exists || snap.data()?.status !== 'pending_review') throw new ApiError(412, 'failed-precondition', 'This request has already been reviewed.');
+            tx.update(`restaurantRegistrationRequests/${requestId}`, {
+              status: 'rejected', reviewedBy: auth.uid, reviewedAt: SERVER_TS_MARKER,
+              rejectionReason: cleanRegistrationText(body.reason ?? '', 'Rejection reason', 500), updatedAt: SERVER_TS_MARKER,
+            }, snap.updateTime);
+            return true;
+          });
+          return jsonResponse(200, { status: 'rejected' }, cors);
+        }
+        const applicantUid = assertId(requestSnap.applicantUid, 'applicantUid');
+        const account = await lookupAuthAccount(accessToken, applicantUid);
+        if (account.email !== String(requestSnap.email || '').trim().toLowerCase() || !account.emailVerified) {
+          throw new ApiError(412, 'failed-precondition', 'Applicant email verification is no longer valid.');
+        }
+        if (account.customClaims.role) throw new ApiError(409, 'already-exists', 'Applicant already has a platform role.');
+        const baseSlug = registrationSlug(String(requestSnap.restaurantName || ''));
+        const restaurantId = 'rest_' + crypto.randomUUID().replace(/-/g, '').slice(0, 20);
+        const slugCandidates = [baseSlug, ...Array.from({ length: 19 }, (_, i) => baseSlug + '-' + (i + 2))];
+        let selectedSlug = '';
+        for (const candidate of slugCandidates) {
+          const exists = await db.runTransaction(async (tx) => (await tx.get(`restaurantSlugs/${candidate}`)).exists);
+          if (!exists) { selectedSlug = candidate; break; }
+        }
+        if (!selectedSlug) throw new ApiError(409, 'resource-exhausted', 'Unable to allocate a unique restaurant URL slug.');
+        const oldClaims = account.customClaims;
+        const nextClaims = { ...oldClaims, role: 'restaurant_owner', restaurantId };
+        await writeAuthCustomClaims(accessToken, applicantUid, nextClaims);
+        try {
+          await db.runTransaction(async (tx) => {
+            const [freshRequest, slugSnap, restaurantSnap, userSnap] = await Promise.all([
+              tx.get(`restaurantRegistrationRequests/${requestId}`),
+              tx.get(`restaurantSlugs/${selectedSlug}`),
+              tx.get(`restaurants/${restaurantId}`),
+              tx.get(`users/${applicantUid}`),
+            ]);
+            if (!freshRequest.exists || freshRequest.data()?.status !== 'pending_review') throw new ApiError(412, 'failed-precondition', 'This request has already been processed.');
+            if (slugSnap.exists || restaurantSnap.exists) throw new ApiError(409, 'aborted', 'Generated tenant identifier conflicted. Retry approval.');
+            tx.create(`restaurants/${restaurantId}`, {
+              id: restaurantId, slug: selectedSlug, name: requestSnap.restaurantName,
+              description: requestSnap.description || '', ownerUid: applicantUid,
+              status: 'pending_approval', menuPublished: false, currency: 'INR', timezone: 'Asia/Kolkata',
+              logoUrl: requestSnap.logoUrl || null, coverImageUrl: null, address: requestSnap.address,
+              phone: requestSnap.phone, openingHours: '', gstin: requestSnap.gstin || '',
+              legalBusinessName: requestSnap.legalBusinessName || '', gstAddress: requestSnap.gstAddress || '',
+              createdAt: SERVER_TS_MARKER, updatedAt: SERVER_TS_MARKER,
+            });
+            tx.create(`restaurantSlugs/${selectedSlug}`, { slug: selectedSlug, restaurantId, active: false });
+            const userProfile = {
+              uid: applicantUid, email: requestSnap.email, displayName: requestSnap.ownerName,
+              role: 'restaurant_owner', restaurantId, updatedAt: SERVER_TS_MARKER,
+            };
+            if (userSnap.exists) tx.update(`users/${applicantUid}`, userProfile, userSnap.updateTime);
+            else tx.create(`users/${applicantUid}`, { ...userProfile, createdAt: SERVER_TS_MARKER });
+            tx.update(`restaurantRegistrationRequests/${requestId}`, {
+              status: 'approved', reviewedBy: auth.uid, reviewedAt: SERVER_TS_MARKER,
+              restaurantId, restaurantSlug: selectedSlug, updatedAt: SERVER_TS_MARKER,
+            }, freshRequest.updateTime);
+            return true;
+          });
+        } catch (error) {
+          await writeAuthCustomClaims(accessToken, applicantUid, oldClaims).catch(() => {});
+          throw error;
+        }
+        return jsonResponse(200, { status: 'approved', restaurantId, slug: selectedSlug }, cors);
       }
 
       // Authenticated owner Smart POS workspace snapshot.

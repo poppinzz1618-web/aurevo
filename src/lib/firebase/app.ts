@@ -157,11 +157,7 @@ export function getFirebaseServices(
         connectFirestoreEmulator(db, status.emulatorHost, status.firestoreEmulatorPort);
       }
       if (status.emulatorHost && status.functionsEmulatorPort) {
-        connectFunctionsEmulator(
-          functions,
-          status.emulatorHost,
-          status.functionsEmulatorPort
-        );
+        connectFunctionsEmulator(functions, status.emulatorHost, status.functionsEmulatorPort);
       }
       if (storage && status.emulatorHost && status.storageEmulatorPort) {
         connectStorageEmulator(storage, status.emulatorHost, status.storageEmulatorPort);

@@ -222,9 +222,13 @@ async function lookupAuthAccount(accessToken: string, projectId: string, uid: st
     body: JSON.stringify({ localId: [uid], targetProjectId: projectId }),
   });
   if (!response.ok) {
-    const upstream = await response.json().catch(() => null) as { error?: { status?: string; message?: string } } | null;
-    console.error('Firebase owner account lookup failed', { status: response.status, upstreamStatus: upstream?.error?.status || null, upstreamMessage: upstream?.error?.message || null });
-    throw new ApiError(502, 'unavailable', 'Unable to verify the Firebase owner account.', { upstreamStatus: response.status, upstreamCode: upstream?.error?.status || 'UNKNOWN' });
+    const rawBody = await response.text().catch(() => '');
+    let upstream: { error?: { code?: number | string; status?: string; message?: string; details?: unknown[] } } | null = null;
+    try { const parsed: unknown = JSON.parse(rawBody); upstream = parsed as { error?: { code?: number | string; status?: string; message?: string; details?: unknown[] } }; } catch { upstream = null; }
+    const upstreamCode = String(upstream?.error?.status || upstream?.error?.code || 'UNKNOWN');
+    const upstreamMessage = String(upstream?.error?.message || rawBody || 'No response body').replace(/\s+/g, ' ').slice(0, 400);
+    console.error('Firebase owner account lookup failed', { status: response.status, upstreamCode, upstreamMessage });
+    throw new ApiError(502, 'unavailable', `Unable to verify the Firebase owner account. Google Auth error: ${upstreamCode} — ${upstreamMessage}`, { upstreamStatus: response.status, upstreamCode });
   }
   const payload = await response.json() as { users?: Array<{ email?: string; emailVerified?: boolean; customAttributes?: string }> };
   const account = payload.users?.[0];

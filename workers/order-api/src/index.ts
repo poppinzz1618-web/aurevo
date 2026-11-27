@@ -331,7 +331,7 @@ async function verifyRs256Jwt(
 async function verifyFirebaseIdToken(
   authHeader: string | null,
   projectId: string
-): Promise<{ uid: string; role: string | null; restaurantId: string | null }> {
+): Promise<{ uid: string; role: string | null; restaurantId: string | null; email: string; emailVerified: boolean }> {
   if (!authHeader || !authHeader.startsWith('Bearer ')) {
     throw new ApiError(401, 'unauthenticated', 'Authorization Bearer token is required.');
   }

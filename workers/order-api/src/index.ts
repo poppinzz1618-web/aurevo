@@ -1130,7 +1130,7 @@ export default {
       }
 
       if (pathname === '/registration/decision') {
-        if (auth.role !== 'super_admin') throw new ApiError(403, 'permission-denied', 'Verified Super Admin access is required.');
+        if (auth.role !== 'super_admin' || !auth.emailVerified) throw new ApiError(403, 'permission-denied', 'Verified Super Admin access is required.');
         const requestId = assertId(body.requestId, 'requestId');
         const decision = body.decision;
         if (decision !== 'approve' && decision !== 'reject') throw new ApiError(400, 'invalid-argument', 'Decision must be approve or reject.');

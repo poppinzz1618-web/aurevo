@@ -1123,7 +1123,7 @@ export default {
       }
 
       if (pathname === '/registration/list') {
-        if (auth.role !== 'super_admin') throw new ApiError(403, 'permission-denied', 'Verified Super Admin access is required.');
+        if (auth.role !== 'super_admin' || !auth.emailVerified) throw new ApiError(403, 'permission-denied', 'Verified Super Admin access is required.');
         const requests = await db.listCollection('restaurantRegistrationRequests');
         requests.sort((a, b) => String(b.data.createdAt || '').localeCompare(String(a.data.createdAt || '')));
         return jsonResponse(200, { requests: requests.slice(0, 100).map((item) => ({ id: item.id, ...item.data })) }, cors);

@@ -79,6 +79,7 @@ export interface MenuItem {
   id: string;
   restaurantId: string;
   categoryId: string;
+  itemType?: 'menu' | 'beverage';
   name: string;
   description: string;
   /** Stored in minor currency units (e.g. cents) to avoid floating-point drift */

@@ -411,6 +411,7 @@ export async function submitCustomerOrder(
       tableNumber: input.tableNumber.trim(),
       items: input.items.map((item) => ({
         menuItemId: item.menuItemId.trim(),
+        itemType: item.itemType ?? 'menu',
         quantity: item.quantity,
         ...(item.notes?.trim() ? { notes: item.notes.trim() } : {}),
       })),

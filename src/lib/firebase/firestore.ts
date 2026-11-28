@@ -30,7 +30,7 @@ import type {
   DiningTable,
   MenuCategory,
   MenuItem,
-  BeverageItem,
+  BeverageMenuItem,
   Order,
   OrderRequestLineItem,
   OrderStatus,
@@ -125,7 +125,7 @@ export async function fetchPublishedMenuBySlug(
       limit(500)
     );
 
-    const beveragesQuery = query(collection(services.db, tenantPaths.beveragesCollection(restaurantId)), where('isPublished', '==', true), orderBy('sortOrder', 'asc'), limit(200));
+    const beveragesQuery = query(collection(services.db, tenantPaths.beverageMenuCollection(restaurantId)), where('isPublished', '==', true), orderBy('sortOrder', 'asc'), limit(200));
     const [categoriesSnap, itemsSnap, beveragesSnap] = await Promise.all([getDocs(categoriesQuery), getDocs(itemsQuery), getDocs(beveragesQuery)]);
 
     const categories: MenuCategory[] = categoriesSnap.docs.map((entry) => ({
@@ -142,7 +142,7 @@ export async function fetchPublishedMenuBySlug(
       }))
       .filter((item) => visibleCategoryIds.has(item.categoryId));
 
-    const beverages: MenuItem[] = beveragesSnap.docs.map(entry => { const b = { id: entry.id, ...(entry.data() as Omit<BeverageItem, 'id'>) }; return { id:b.id, restaurantId, categoryId:'common-beverages', itemType:'beverage' as const, name:b.name, description:b.description||'', priceMinor:b.priceMinor, currency:b.currency, imageUrl:b.imageUrl||null, isAvailable:b.isAvailable===true && b.stockAvailable>0, isPublished:b.isPublished, categoryVisible:true, dietaryTags:[], sortOrder:b.sortOrder, createdAt:b.createdAt, updatedAt:b.updatedAt }; });
+    const beverages: MenuItem[] = beveragesSnap.docs.map(entry => { const b = { id: entry.id, ...(entry.data() as Omit<BeverageMenuItem, 'id'>) }; return { id:b.id, restaurantId, categoryId:'common-beverages', itemType:'beverage' as const, name:b.name, description:b.description||'', priceMinor:b.priceMinor, currency:b.currency, imageUrl:b.imageUrl||null, isAvailable:b.isAvailable===true && b.stockAvailable>0, isPublished:b.isPublished, categoryVisible:true, dietaryTags:[], sortOrder:b.sortOrder, createdAt:b.createdAt, updatedAt:b.updatedAt }; });
     const beverageCategory: MenuCategory = { id:'common-beverages', restaurantId, name:'Common Beverages', description:'Bottled drinks and other stocked beverages', sortOrder:9999, isVisible:true, createdAt:restaurant.createdAt, updatedAt:restaurant.updatedAt };
     return { ok: true, data: { restaurant, categories:[...categories, ...(beverages.length?[beverageCategory]:[])], items:[...items, ...beverages] } };
   } catch (error) {

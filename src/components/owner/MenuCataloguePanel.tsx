@@ -45,7 +45,6 @@ export function MenuCataloguePanel({ data, restaurantId, onRefresh }: Props) {
   async function submitCategory(event: FormEvent) {
     event.preventDefault();
     const sortOrder = Number(categoryDraft.sortOrder);
-    if (purchaseCost !== null && (!Number.isFinite(purchaseCost) || purchaseCost < 0 || purchaseCost > 1000000)) { setError(true); setMessage('Enter a valid non-negative purchase cost, or leave it blank if unknown.'); return; }
     if (!Number.isInteger(sortOrder) || sortOrder < 0 || sortOrder > 10000) { setError(true); setMessage('Sort order must be a whole number from 0 to 10000.'); return; }
     const existing = categoryDraft.id ? data.categories.find(category => category.id === categoryDraft.id) : undefined;
     await run(async () => {
@@ -74,6 +73,7 @@ export function MenuCataloguePanel({ data, restaurantId, onRefresh }: Props) {
     const purchaseCost = itemDraft.purchaseCost.trim() === '' ? null : Number(itemDraft.purchaseCost);
     const sortOrder = Number(itemDraft.sortOrder);
     if (!Number.isFinite(price) || price < 0 || price > 1000000) { setError(true); setMessage('Enter a valid item price.'); return; }
+    if (purchaseCost !== null && (!Number.isFinite(purchaseCost) || purchaseCost < 0 || purchaseCost > 1000000)) { setError(true); setMessage('Enter a valid non-negative purchase cost, or leave it blank if unknown.'); return; }
     if (!Number.isInteger(sortOrder) || sortOrder < 0 || sortOrder > 10000) { setError(true); setMessage('Sort order must be a whole number from 0 to 10000.'); return; }
     const tags = itemDraft.dietaryTags.split(',').map(tag => tag.trim()).filter(Boolean);
     if (tags.length > 10 || tags.some(tag => tag.length > 32)) { setError(true); setMessage('Use up to 10 dietary tags, each no longer than 32 characters.'); return; }

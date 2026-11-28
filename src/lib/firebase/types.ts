@@ -98,6 +98,29 @@ export interface MenuItem {
   updatedAt: FirestoreTimestamp;
 }
 
+export interface BeverageStockBatch {
+  batchId: string;
+  receivedAt: string;
+  receivedQuantity: number;
+  remainingQuantity: number;
+  unitCostMinor: number;
+}
+export interface BeverageItem {
+  id: string;
+  restaurantId: string;
+  name: string;
+  description: string;
+  priceMinor: number;
+  currency: string;
+  imageUrl: string | null;
+  isPublished: boolean;
+  isAvailable: boolean;
+  stockAvailable: number;
+  batches: BeverageStockBatch[];
+  sortOrder: number;
+  createdAt: FirestoreTimestamp;
+  updatedAt: FirestoreTimestamp;
+}
 export interface DiningTable {
   id: string;
   restaurantId: string;

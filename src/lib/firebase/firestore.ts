@@ -308,7 +308,7 @@ export function subscribePublishedMenuBySlug(
         readyBeverages = true;
         latestBeverages = snap.docs.map(entry => {
           const b = { id:entry.id, ...(entry.data() as Omit<BeverageMenuItem, 'id'>) };
-          return { id:b.id, restaurantId, categoryId:'common-beverages', itemType:'beverage' as const, name:b.name, description:b.description||'', priceMinor:b.priceMinor, currency:b.currency, imageUrl:b.imageUrl||null, isAvailable:b.isAvailable===true && b.stockAvailable>0, isPublished:b.isPublished, categoryVisible:true, dietaryTags:[], sortOrder:b.sortOrder, createdAt:b.createdAt, updatedAt:b.updatedAt };
+          return { id:b.id, restaurantId, categoryId:'common-beverages', itemType:'beverage' as const, name:b.name, description:b.description||'', priceMinor:b.priceMinor, currency:b.currency, imageUrl:b.imageUrl||null, isAvailable:b.isAvailable===true, isPublished:b.isPublished, categoryVisible:true, dietaryTags:[], sortOrder:b.sortOrder, createdAt:b.createdAt, updatedAt:b.updatedAt };
         });
         emitIfReady();
       }, error => { if (!cancelled) onError(mapFirebaseError(error)); });

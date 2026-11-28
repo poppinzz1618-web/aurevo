@@ -1415,8 +1415,8 @@ export default {
               if (!snap.exists) throw new ApiError(404, 'not-found', `Beverage ${itemId} not found.`);
               const data = snap.data()!;
               if (data.restaurantId !== restaurantId || data.isPublished !== true || data.isAvailable !== true) throw new ApiError(412, 'failed-precondition', `Beverage ${itemId} is unavailable.`);
-              if (data.currency !== restaurantCurrency || typeof data.name !== 'string' || !Number.isInteger(data.priceMinor)) throw new ApiError(412, 'failed-precondition', `Beverage ${itemId} has invalid catalogue data.`);
-              if (!Array.isArray(data.batches) || !Number.isInteger(data.stockAvailable) || data.stockAvailable < 0) throw new ApiError(412, 'failed-precondition', `Beverage ${itemId} has invalid stock data.`);
+              if (data.currency !== restaurantCurrency || typeof data.name !== 'string' || typeof data.priceMinor !== 'number' || !Number.isInteger(data.priceMinor) || data.priceMinor < 0 || data.priceMinor > MAX_PRICE_MINOR) throw new ApiError(412, 'failed-precondition', `Beverage ${itemId} has invalid catalogue data.`);
+              if (!Array.isArray(data.batches) || typeof data.stockAvailable !== 'number' || !Number.isInteger(data.stockAvailable) || data.stockAvailable < 0) throw new ApiError(412, 'failed-precondition', `Beverage ${itemId} has invalid stock data.`);
               itemMap.set(key, { name:data.name.trim(), priceMinor:Number(data.priceMinor), purchaseCostMinor:null, categoryId:'common-beverages', currency:restaurantCurrency, itemType:'beverage', beverageData:data, beverageUpdateTime:snap.updateTime });
               continue;
             }
@@ -1746,7 +1746,7 @@ export default {
                 cancelledAt: SERVER_TS_MARKER,
               });
             }
-            let nextItem = { ...item, quantity: newQty };
+            let nextItem: Record<string, unknown> = { ...item, quantity: newQty };
             if (removed > 0 && item.itemType === 'beverage') {
               const stockSnap = beverageStockById.get(itemId);
               if (!stockSnap?.exists) throw new ApiError(412, 'failed-precondition', `Beverage stock record ${itemId} is missing; cancellation cannot safely restore stock.`);

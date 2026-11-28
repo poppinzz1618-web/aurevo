@@ -106,6 +106,21 @@ export interface BeverageStockBatch {
   remainingQuantity: number;
   unitCostMinor: number;
 }
+export interface BeverageMenuItem {
+  id: string;
+  restaurantId: string;
+  name: string;
+  description: string;
+  priceMinor: number;
+  currency: string;
+  imageUrl: string | null;
+  isPublished: boolean;
+  isAvailable: boolean;
+  stockAvailable: number;
+  sortOrder: number;
+  createdAt: FirestoreTimestamp;
+  updatedAt: FirestoreTimestamp;
+}
 export interface BeverageItem {
   id: string;
   restaurantId: string;

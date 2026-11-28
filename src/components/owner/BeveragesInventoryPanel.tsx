@@ -1,5 +1,5 @@
 import { useState, type FormEvent } from 'react';
-import { receiveBeverageStock, saveOwnerBeverage } from '../../lib/firebase/owner';
+import { adjustBeverageStock, receiveBeverageStock, saveOwnerBeverage } from '../../lib/firebase/owner';
 import type { OwnerWorkspace } from '../../lib/firebase/owner';
 
 interface Props { data: OwnerWorkspace; restaurantId: string; onRefresh: () => Promise<void>; }
@@ -9,6 +9,7 @@ const money = (minor:number,currency:string) => new Intl.NumberFormat('en-IN',{s
 export function BeveragesInventoryPanel({ data, restaurantId, onRefresh }: Props) {
   const [draft,setDraft] = useState<{id?:string;name:string;description:string;price:string;imageUrl:string;isPublished:boolean}>({name:'',description:'',price:'',imageUrl:'',isPublished:true});
   const [receive,setReceive] = useState<Record<string,{quantity:string;rate:string}>>({});
+  const [adjust,setAdjust] = useState<Record<string,{direction:'increase'|'decrease';quantity:string;rate:string;reason:string}>>({});
   const [busy,setBusy] = useState(false);
   const [message,setMessage] = useState('');
   const [error,setError] = useState(false);
@@ -45,6 +46,7 @@ export function BeveragesInventoryPanel({ data, restaurantId, onRefresh }: Props
         {data.beverages.map(item=>{
           const batches=[...(item.batches||[])].sort((a,b)=>a.receivedAt.localeCompare(b.receivedAt));
           const draftReceive=receive[item.id]||{quantity:'',rate:''};
+          const draftAdjust=adjust[item.id]||{direction:'decrease' as const,quantity:'',rate:'',reason:''};
           const sold=batches.reduce((sum,b)=>sum+b.receivedQuantity-b.remainingQuantity,0);
           return <article key={item.id} className="rounded-xl border border-[#E2E8F0] p-3">
             <div className="flex flex-wrap items-start justify-between gap-2">
@@ -56,6 +58,19 @@ export function BeveragesInventoryPanel({ data, restaurantId, onRefresh }: Props
               <input required type="number" min="0" step="0.01" className={input} placeholder="Purchase rate per unit (₹)" value={draftReceive.rate} onChange={e=>setReceive(v=>({...v,[item.id]:{...draftReceive,rate:e.target.value}}))}/>
               <button className={button} disabled={busy}>Receive stock</button>
             </form>
+
+            <form className="mt-3 rounded-lg border border-dashed border-[#B8C7D6] bg-[#F8FAFC] p-3" onSubmit={e=>{e.preventDefault();void run(()=>adjustBeverageStock(restaurantId,item.id,{direction:draftAdjust.direction,quantity:Number(draftAdjust.quantity),reason:draftAdjust.reason,purchaseRate:draftAdjust.direction==='increase'?Number(draftAdjust.rate):undefined}), 'Manual stock adjustment saved with FIFO history.').then(saved=>{if(saved)setAdjust(v=>({...v,[item.id]:{direction:'decrease',quantity:'',rate:'',reason:''}}));});}}>
+              <h4 className="text-sm font-semibold text-[#071D35]">Manual stock adjustment</h4>
+              <p className="mt-1 text-xs text-[#617488]">Use this for damaged, missing, found or corrected stock. Every change is recorded.</p>
+              <div className="mt-2 grid gap-2 sm:grid-cols-2">
+                <select className={input} value={draftAdjust.direction} onChange={e=>setAdjust(v=>({...v,[item.id]:{...draftAdjust,direction:e.target.value as 'increase'|'decrease'}}))}><option value="decrease">Decrease stock</option><option value="increase">Increase stock</option></select>
+                <input required type="number" min="1" step="1" className={input} placeholder="Quantity" value={draftAdjust.quantity} onChange={e=>setAdjust(v=>({...v,[item.id]:{...draftAdjust,quantity:e.target.value}}))}/>
+                {draftAdjust.direction==='increase'&&<input required type="number" min="0" step="0.01" className={input} placeholder="Purchase rate per unit (₹)" value={draftAdjust.rate} onChange={e=>setAdjust(v=>({...v,[item.id]:{...draftAdjust,rate:e.target.value}}))}/>}
+                <input required maxLength={240} className={input} placeholder="Reason (e.g. damaged 5 bottles)" value={draftAdjust.reason} onChange={e=>setAdjust(v=>({...v,[item.id]:{...draftAdjust,reason:e.target.value}}))}/>
+              </div>
+              <button className="mt-2 rounded-lg border border-[#007E6B] px-4 py-2 text-sm font-semibold text-[#007E6B]" disabled={busy}>Save stock adjustment</button>
+            </form>
+            {(item.stockAdjustments||[]).length>0&&<div className="mt-3"><h4 className="text-xs font-semibold text-[#071D35]">Recent manual adjustments</h4><div className="mt-1 space-y-1">{[...(item.stockAdjustments||[])].slice().reverse().map(a=><p key={a.adjustmentId} className="text-xs text-[#617488]">{new Date(a.adjustedAt).toLocaleString('en-IN')} · {a.direction==='increase'?'+':'−'}{a.quantity} · {a.reason}{a.purchaseRateMinor!==null?' · Cost '+money(a.purchaseRateMinor,item.currency):''}</p>)}</div></div>}
             <div className="mt-3 overflow-x-auto"><table className="w-full min-w-[420px] text-left text-xs"><thead><tr className="border-b text-[#617488]"><th className="py-2">Received date</th><th>Received</th><th>Remaining</th><th>Purchase rate</th><th>Batch cost</th></tr></thead><tbody>
               {batches.map(batch=><tr key={batch.batchId} className="border-b last:border-0"><td className="py-2">{new Date(batch.receivedAt).toLocaleString('en-IN')}</td><td>{batch.receivedQuantity}</td><td>{batch.remainingQuantity}</td><td>{money(batch.unitCostMinor,item.currency)}</td><td>{money(batch.receivedQuantity*batch.unitCostMinor,item.currency)}</td></tr>)}
             </tbody></table></div>

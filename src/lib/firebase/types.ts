@@ -138,6 +138,7 @@ export interface OrderLineItem {
   unitPriceMinor: number;
   /** Purchase cost snapshot captured when the order is accepted. */
   unitCostMinor?: number | null;
+  costTotalMinor?: number;
   quantity: number;
   notes?: string;
 }

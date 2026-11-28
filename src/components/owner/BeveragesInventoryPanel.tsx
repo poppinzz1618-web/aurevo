@@ -12,18 +12,18 @@ export function BeveragesInventoryPanel({ data, restaurantId, onRefresh }: Props
   const [busy,setBusy] = useState(false);
   const [message,setMessage] = useState('');
   const [error,setError] = useState(false);
-  async function run(action:()=>Promise<void>, success:string) {
+  async function run(action:()=>Promise<void>, success:string): Promise<boolean> {
     setBusy(true);setMessage('');setError(false);
-    try { await action(); await onRefresh(); setMessage(success); }
-    catch(e) { setError(true);setMessage(e instanceof Error?e.message:'Unable to save beverage inventory.'); }
+    try { await action(); await onRefresh(); setMessage(success); return true; }
+    catch(e) { setError(true);setMessage(e instanceof Error?e.message:'Unable to save beverage inventory.'); return false; }
     finally { setBusy(false); }
   }
   async function submit(e:FormEvent) {
     e.preventDefault();
     const price=Number(draft.price);
     if(!draft.name.trim()||!Number.isFinite(price)||price<0){setError(true);setMessage('Enter a beverage name and valid selling price.');return;}
-    await run(()=>saveOwnerBeverage(restaurantId,{...draft,price,currency:data.restaurant.currency,sortOrder:draft.id ? (data.beverages.find(b=>b.id===draft.id)?.sortOrder ?? data.beverages.length) : data.beverages.length}), draft.id ? 'Beverage details updated.' : 'Beverage added to Common Beverages.');
-    setDraft({name:'',description:'',price:'',imageUrl:'',isPublished:true});
+    const saved = await run(()=>saveOwnerBeverage(restaurantId,{...draft,price,currency:data.restaurant.currency,sortOrder:draft.id ? (data.beverages.find(b=>b.id===draft.id)?.sortOrder ?? data.beverages.length) : data.beverages.length}), draft.id ? 'Beverage details updated.' : 'Beverage added to Common Beverages.');
+    if(saved) setDraft({name:'',description:'',price:'',imageUrl:'',isPublished:true});
   }
   return <section className="space-y-4">
     {message&&<div role="status" className={error?'rounded-lg border border-red-200 bg-red-50 p-3 text-sm text-red-800':'rounded-lg border border-[#B7E4D6] bg-[#EFFAF6] p-3 text-sm text-[#075E4F]'}>{message}</div>}
@@ -51,7 +51,7 @@ export function BeveragesInventoryPanel({ data, restaurantId, onRefresh }: Props
               <div><h3 className="font-semibold text-[#071D35]">{item.name}</h3><p className="text-xs text-[#617488]">Selling {money(item.priceMinor,item.currency)} · {item.isPublished?'Published':'Hidden'}</p></div>
               <div className="text-right"><p className="text-lg font-bold text-[#007E6B]">{item.stockAvailable} <span className="text-xs font-normal text-[#617488]">in stock</span></p><p className="text-xs text-[#617488]">{sold} sold / used</p><button type="button" className="mt-1 text-xs font-semibold text-[#007E6B] underline" onClick={()=>setDraft({id:item.id,name:item.name,description:item.description,price:String(item.priceMinor/100),imageUrl:item.imageUrl||'',isPublished:item.isPublished})}>Edit details</button></div>
             </div>
-            <form className="mt-3 grid gap-2 sm:grid-cols-[1fr_1fr_auto]" onSubmit={e=>{e.preventDefault();void run(()=>receiveBeverageStock(restaurantId,item.id,{quantity:Number(draftReceive.quantity),purchaseRate:Number(draftReceive.rate)}),'New purchase batch received and added to remaining stock.').then(()=>setReceive(v=>({...v,[item.id]:{quantity:'',rate:''}})));}}>
+            <form className="mt-3 grid gap-2 sm:grid-cols-[1fr_1fr_auto]" onSubmit={e=>{e.preventDefault();void run(()=>receiveBeverageStock(restaurantId,item.id,{quantity:Number(draftReceive.quantity),purchaseRate:Number(draftReceive.rate)}),'New purchase batch received and added to remaining stock.').then(saved=>{if(saved)setReceive(v=>({...v,[item.id]:{quantity:'',rate:''}}));});}}>
               <input required type="number" min="1" step="1" className={input} placeholder="Received quantity" value={draftReceive.quantity} onChange={e=>setReceive(v=>({...v,[item.id]:{...draftReceive,quantity:e.target.value}}))}/>
               <input required type="number" min="0" step="0.01" className={input} placeholder="Purchase rate per unit (₹)" value={draftReceive.rate} onChange={e=>setReceive(v=>({...v,[item.id]:{...draftReceive,rate:e.target.value}}))}/>
               <button className={button} disabled={busy}>Receive stock</button>

@@ -37,7 +37,7 @@ export const tenantPaths = {
   categoryDoc: (restaurantId: string, categoryId: string) =>
     `${FIRESTORE_COLLECTIONS.restaurants}/${assertValidFirestoreId(restaurantId, 'restaurantId')}/categories/${assertValidFirestoreId(categoryId, 'categoryId')}`,
 
-  menuItemsCollection: (restaurantId: string) =>
+  beveragesCollection: (restaurantId: string) =>\n    `restaurants/${FIRESTORE_COLLECTIONS.restaurants === 'restaurants' ? assertValidFirestoreId(restaurantId, 'restaurantId') : assertValidFirestoreId(restaurantId, 'restaurantId')}/beverages`,\n\n  beverageDoc: (restaurantId: string, beverageId: string) =>\n    `restaurants/${assertValidFirestoreId(restaurantId, 'restaurantId')}/beverages/${assertValidFirestoreId(beverageId, 'beverageId')}`,\n\n  menuItemsCollection: (restaurantId: string) =>
     `${FIRESTORE_COLLECTIONS.restaurants}/${assertValidFirestoreId(restaurantId, 'restaurantId')}/menuItems`,
 
   menuItemDoc: (restaurantId: string, itemId: string) =>

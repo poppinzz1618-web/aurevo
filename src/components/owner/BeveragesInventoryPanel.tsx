@@ -1,0 +1,69 @@
+import { useState, type FormEvent } from 'react';
+import { receiveBeverageStock, saveOwnerBeverage } from '../../lib/firebase/owner';
+import type { BeverageItem } from '../../lib/firebase/types';
+import type { OwnerWorkspace } from '../../lib/firebase/owner';
+
+interface Props { data: OwnerWorkspace; restaurantId: string; onRefresh: () => Promise<void>; }
+const input = 'w-full rounded-lg border border-[#D7E0E8] px-3 py-2 text-sm';
+const button = 'rounded-lg bg-[#071D35] px-4 py-2 text-sm font-semibold text-white disabled:opacity-50';
+const money = (minor:number,currency:string) => new Intl.NumberFormat('en-IN',{style:'currency',currency}).format(minor/100);
+export function BeveragesInventoryPanel({ data, restaurantId, onRefresh }: Props) {
+  const [draft,setDraft] = useState({name:'',description:'',price:'',imageUrl:'',isPublished:true});
+  const [receive,setReceive] = useState<Record<string,{quantity:string;rate:string}>>({});
+  const [busy,setBusy] = useState(false);
+  const [message,setMessage] = useState('');
+  const [error,setError] = useState(false);
+  async function run(action:()=>Promise<void>, success:string) {
+    setBusy(true);setMessage('');setError(false);
+    try { await action(); await onRefresh(); setMessage(success); }
+    catch(e) { setError(true);setMessage(e instanceof Error?e.message:'Unable to save beverage inventory.'); }
+    finally { setBusy(false); }
+  }
+  async function submit(e:FormEvent) {
+    e.preventDefault();
+    const price=Number(draft.price);
+    if(!draft.name.trim()||!Number.isFinite(price)||price<0){setError(true);setMessage('Enter a beverage name and valid selling price.');return;}
+    await run(()=>saveOwnerBeverage(restaurantId,{...draft,price,currency:data.restaurant.currency,sortOrder:data.beverages.length}), 'Beverage added to Common Beverages.');
+    setDraft({name:'',description:'',price:'',imageUrl:'',isPublished:true});
+  }
+  return <section className="space-y-4">
+    {message&&<div role="status" className={error?'rounded-lg border border-red-200 bg-red-50 p-3 text-sm text-red-800':'rounded-lg border border-[#B7E4D6] bg-[#EFFAF6] p-3 text-sm text-[#075E4F]'}>{message}</div>}
+    <div className="rounded-xl border border-[#E2E8F0] bg-white p-4 shadow-sm">
+      <h2 className="font-semibold text-[#071D35]">Add a beverage</h2>
+      <p className="mt-1 text-xs text-[#617488]">Create the product first, then record each supplier delivery as a separate FIFO purchase batch.</p>
+      <form onSubmit={submit} className="mt-3 grid gap-3 sm:grid-cols-2">
+        <input required maxLength={120} className={input} placeholder="Beverage name (e.g. Mineral Water)" value={draft.name} onChange={e=>setDraft(v=>({...v,name:e.target.value}))}/>
+        <input required type="number" min="0" step="0.01" className={input} placeholder="Selling rate (₹)" value={draft.price} onChange={e=>setDraft(v=>({...v,price:e.target.value}))}/>
+        <input className={input} placeholder="Description (optional)" value={draft.description} onChange={e=>setDraft(v=>({...v,description:e.target.value}))}/>
+        <input type="url" className={input} placeholder="Image URL (optional)" value={draft.imageUrl} onChange={e=>setDraft(v=>({...v,imageUrl:e.target.value}))}/>
+        <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={draft.isPublished} onChange={e=>setDraft(v=>({...v,isPublished:e.target.checked}))}/>Show on customer menu</label>
+        <button className={button} disabled={busy}>Add beverage</button>
+      </form>
+    </div>
+    <div className="rounded-xl border border-[#E2E8F0] bg-white p-4 shadow-sm">
+      <div className="mb-3 flex flex-wrap items-center justify-between gap-2"><h2 className="font-semibold text-[#071D35]">Common Beverages & Stock</h2><span className="text-xs text-[#617488]">{data.beverages.length} products</span></div>
+      {data.beverages.length===0?<p className="text-sm text-[#617488]">No beverages added yet.</p>:<div className="space-y-4">
+        {data.beverages.map(item=>{
+          const batches=[...(item.batches||[])].sort((a,b)=>a.receivedAt.localeCompare(b.receivedAt));
+          const draftReceive=receive[item.id]||{quantity:'',rate:''};
+          const sold=batches.reduce((sum,b)=>sum+b.receivedQuantity-b.remainingQuantity,0);
+          return <article key={item.id} className="rounded-xl border border-[#E2E8F0] p-3">
+            <div className="flex flex-wrap items-start justify-between gap-2">
+              <div><h3 className="font-semibold text-[#071D35]">{item.name}</h3><p className="text-xs text-[#617488]">Selling {money(item.priceMinor,item.currency)} · {item.isPublished?'Published':'Hidden'}</p></div>
+              <div className="text-right"><p className="text-lg font-bold text-[#007E6B]">{item.stockAvailable} <span className="text-xs font-normal text-[#617488]">in stock</span></p><p className="text-xs text-[#617488]">{sold} sold / used</p></div>
+            </div>
+            <form className="mt-3 grid gap-2 sm:grid-cols-[1fr_1fr_auto]" onSubmit={e=>{e.preventDefault();void run(()=>receiveBeverageStock(restaurantId,item.id,{quantity:Number(draftReceive.quantity),purchaseRate:Number(draftReceive.rate)}),'New purchase batch received and added to remaining stock.').then(()=>setReceive(v=>({...v,[item.id]:{quantity:'',rate:''}})));}}>
+              <input required type="number" min="1" step="1" className={input} placeholder="Received quantity" value={draftReceive.quantity} onChange={e=>setReceive(v=>({...v,[item.id]:{...draftReceive,quantity:e.target.value}}))}/>
+              <input required type="number" min="0" step="0.01" className={input} placeholder="Purchase rate per unit (₹)" value={draftReceive.rate} onChange={e=>setReceive(v=>({...v,[item.id]:{...draftReceive,rate:e.target.value}}))}/>
+              <button className={button} disabled={busy}>Receive stock</button>
+            </form>
+            <div className="mt-3 overflow-x-auto"><table className="w-full min-w-[420px] text-left text-xs"><thead><tr className="border-b text-[#617488]"><th className="py-2">Received date</th><th>Received</th><th>Remaining</th><th>Purchase rate</th><th>Batch cost</th></tr></thead><tbody>
+              {batches.map(batch=><tr key={batch.batchId} className="border-b last:border-0"><td className="py-2">{new Date(batch.receivedAt).toLocaleString('en-IN')}</td><td>{batch.receivedQuantity}</td><td>{batch.remainingQuantity}</td><td>{money(batch.unitCostMinor,item.currency)}</td><td>{money(batch.receivedQuantity*batch.unitCostMinor,item.currency)}</td></tr>)}
+            </tbody></table></div>
+            <p className="mt-2 text-[11px] text-[#617488]">FIFO: oldest stock is deducted first. Purchase batches retain their original unit cost.</p>
+          </article>;
+        })}
+      </div>}
+    </div>
+  </section>;
+}

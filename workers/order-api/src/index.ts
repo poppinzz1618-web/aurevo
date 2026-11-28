@@ -1423,6 +1423,12 @@ export default {
               if (data.restaurantId !== restaurantId || data.isPublished !== true || data.isAvailable !== true) throw new ApiError(412, 'failed-precondition', `Beverage ${itemId} is unavailable.`);
               if (data.currency !== restaurantCurrency || typeof data.name !== 'string' || typeof beveragePriceMinor !== 'number' || !Number.isInteger(beveragePriceMinor) || beveragePriceMinor < 0 || beveragePriceMinor > MAX_PRICE_MINOR || publicData.isPublished !== true || publicData.isAvailable !== true || publicData.priceMinor !== beveragePriceMinor) throw new ApiError(412, 'failed-precondition', `Beverage ${itemId} has invalid catalogue data.`);
               if (!Array.isArray(data.batches) || typeof beverageStockAvailable !== 'number' || !Number.isInteger(beverageStockAvailable) || beverageStockAvailable < 0) throw new ApiError(412, 'failed-precondition', `Beverage ${itemId} has invalid stock data.`);
+              const storedBatches = data.batches as Array<Record<string,unknown>>;
+              const batchStockTotal = storedBatches.reduce((sum,batch) => {
+                if (typeof batch.batchId !== 'string' || typeof batch.receivedAt !== 'string' || typeof batch.receivedQuantity !== 'number' || !Number.isInteger(batch.receivedQuantity) || batch.receivedQuantity < 1 || typeof batch.remainingQuantity !== 'number' || !Number.isInteger(batch.remainingQuantity) || batch.remainingQuantity < 0 || batch.remainingQuantity > batch.receivedQuantity || typeof batch.unitCostMinor !== 'number' || !Number.isInteger(batch.unitCostMinor) || batch.unitCostMinor < 0) throw new ApiError(412, 'failed-precondition', `Beverage ${itemId} has an invalid FIFO purchase batch.`);
+                return sum + batch.remainingQuantity;
+              }, 0);
+              if (batchStockTotal !== beverageStockAvailable) throw new ApiError(412, 'failed-precondition', `Beverage ${itemId} stock balance does not match its FIFO batches.`);
               itemMap.set(key, { name:data.name.trim(), priceMinor:beveragePriceMinor, purchaseCostMinor:null, categoryId:'common-beverages', currency:restaurantCurrency, itemType:'beverage', beverageData:data, beverageUpdateTime:snap.updateTime, publicBeverageUpdateTime:publicSnap.updateTime });
               continue;
             }

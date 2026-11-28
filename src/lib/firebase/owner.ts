@@ -68,9 +68,9 @@ export async function deleteOwnerCategory(restaurantId: string, categoryId: stri
   await deleteDoc(doc(db, tenantPaths.categoryDoc(restaurantId, categoryId)));
 }
 
-export async function saveOwnerMenuItem(restaurantId: string, input: { id?: string; categoryId: string; name: string; description: string; price: number; currency: string; imageUrl: string; isAvailable: boolean; isPublished: boolean; categoryVisible: boolean; dietaryTags: string[]; sortOrder: number }): Promise<void> {
+export async function saveOwnerMenuItem(restaurantId: string, input: { id?: string; categoryId: string; name: string; description: string; price: number; purchaseCost?: number | null; currency: string; imageUrl: string; isAvailable: boolean; isPublished: boolean; categoryVisible: boolean; dietaryTags: string[]; sortOrder: number }): Promise<void> {
   const db = dbForOwner();
-  const payload = { restaurantId, categoryId: input.categoryId, name: input.name.trim(), description: input.description.trim(), priceMinor: Math.round(input.price * 100), currency: input.currency, imageUrl: input.imageUrl.trim() || null, isAvailable: input.isAvailable, isPublished: input.isPublished, categoryVisible: input.categoryVisible, dietaryTags: input.dietaryTags, sortOrder: input.sortOrder, updatedAt: serverTimestamp() };
+  const payload = { restaurantId, categoryId: input.categoryId, name: input.name.trim(), description: input.description.trim(), priceMinor: Math.round(input.price * 100), purchaseCostMinor: input.purchaseCost == null ? null : Math.round(input.purchaseCost * 100), currency: input.currency, imageUrl: input.imageUrl.trim() || null, isAvailable: input.isAvailable, isPublished: input.isPublished, categoryVisible: input.categoryVisible, dietaryTags: input.dietaryTags, sortOrder: input.sortOrder, updatedAt: serverTimestamp() };
   if (input.id) await updateDoc(doc(db, tenantPaths.menuItemDoc(restaurantId, input.id)), payload);
   else { const ref = doc(collection(db, tenantPaths.menuItemsCollection(restaurantId))); await setDoc(ref, { id: ref.id, ...payload, createdAt: serverTimestamp() }); }
 }

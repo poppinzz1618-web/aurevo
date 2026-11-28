@@ -1404,7 +1404,7 @@ export default {
           );
           const itemMap = new Map<
             string,
-            { name: string; priceMinor: number; categoryId: string; currency: string }
+            { name: string; priceMinor: number; purchaseCostMinor: number | null; categoryId: string; currency: string }
           >();
           const uniqueCategoryIds = new Set<string>();
 
@@ -1462,6 +1462,14 @@ export default {
                 `Item ${expectedItemId} has an invalid price.`
               );
             }
+            if (itemData.purchaseCostMinor !== undefined && itemData.purchaseCostMinor !== null && (
+              typeof itemData.purchaseCostMinor !== 'number' ||
+              !Number.isInteger(itemData.purchaseCostMinor) ||
+              itemData.purchaseCostMinor < 0 ||
+              itemData.purchaseCostMinor > MAX_PRICE_MINOR
+            )) {
+              throw new ApiError(412, 'failed-precondition', `Item ${expectedItemId} has an invalid purchase cost.`);
+            }
             if (itemData.currency !== restaurantCurrency) {
               throw new ApiError(
                 412,
@@ -1474,6 +1482,7 @@ export default {
             itemMap.set(expectedItemId, {
               name: itemData.name.trim(),
               priceMinor: itemData.priceMinor,
+              purchaseCostMinor: typeof itemData.purchaseCostMinor === 'number' ? itemData.purchaseCostMinor : null,
               categoryId: itemData.categoryId,
               currency: itemData.currency,
             });
@@ -1532,6 +1541,7 @@ export default {
               categoryId: catItem.categoryId,
               name: catItem.name,
               unitPriceMinor: catItem.priceMinor,
+              unitCostMinor: catItem.purchaseCostMinor,
               quantity: entry.quantity,
               ...(entry.notes !== undefined ? { notes: entry.notes } : {}),
             };

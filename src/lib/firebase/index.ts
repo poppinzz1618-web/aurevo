@@ -60,6 +60,7 @@ export type {
   CreateVerifiedOrderRequest,
   CreateVerifiedOrderResponse,
   BeverageItem,
+  BeverageMenuItem,
   BeverageStockBatch,
   DiningTable,
   FirestoreTimestamp,

@@ -6,7 +6,7 @@ type CancellationFilter = 'all' | 'with' | 'without';
 interface Props { orders: Order[]; categories: MenuCategory[]; menuItems: MenuItem[]; currency: string; }
 interface ItemTotals {
   id: string; name: string; categoryId: string; ordered: number; cancelled: number; net: number;
-  grossMinor: number; cancelledMinor: number; netMinor: number;
+  grossMinor: number; cancelledMinor: number; netMinor: number; purchaseCostMinor: number; grossProfitMinor: number; costKnownUnits: number; costUnknownUnits: number;
   orderIds: Set<string>;
   reasons: Map<string, { units: number; amountMinor: number }>;
   days: Map<string, { orderIds: Set<string>; netMinor: number }>;
@@ -78,14 +78,18 @@ export function ReportsAnalyticsPanel({ orders, categories, menuItems, currency 
         const gross=line.quantity*line.unitPriceMinor;
         const cancelledAmount=wholeOrderCancelled?gross:Math.min(gross,cancellationData.amount||cancelledQty*line.unitPriceMinor);
         const netAmount=Math.max(0,gross-cancelledAmount);
+        const hasCost=typeof line.unitCostMinor === 'number' && Number.isInteger(line.unitCostMinor) && line.unitCostMinor >= 0;
+        const lineCost=hasCost?line.unitCostMinor!*netQty:0;
         const row=rows.get(line.menuItemId)??{
           id:line.menuItemId,name:line.name,categoryId:resolvedCategoryId,ordered:0,cancelled:0,net:0,
-          grossMinor:0,cancelledMinor:0,netMinor:0,orderIds:new Set<string>(),
+          grossMinor:0,cancelledMinor:0,netMinor:0,purchaseCostMinor:0,grossProfitMinor:0,costKnownUnits:0,costUnknownUnits:0,orderIds:new Set<string>(),
           reasons:new Map<string,{units:number;amountMinor:number}>(),
           days:new Map<string,{orderIds:Set<string>;netMinor:number}>(),
         };
         row.ordered+=line.quantity;row.cancelled+=cancelledQty;row.net+=netQty;
         row.grossMinor+=gross;row.cancelledMinor+=cancelledAmount;row.netMinor+=netAmount;
+        row.purchaseCostMinor+=lineCost;row.grossProfitMinor+=hasCost?netAmount-lineCost:0;
+        if(hasCost) row.costKnownUnits+=netQty; else row.costUnknownUnits+=netQty;
         row.orderIds.add(order.id);
         const daily=row.days.get(day)??{orderIds:new Set<string>(),netMinor:0};
         daily.orderIds.add(order.id);daily.netMinor+=netAmount;row.days.set(day,daily);
@@ -113,17 +117,18 @@ export function ReportsAnalyticsPanel({ orders, categories, menuItems, currency 
     const orderIds=new Set<string>();
     const reasons=new Map<string,{units:number;amountMinor:number}>();
     const days=new Map<string,{orderIds:Set<string>;netMinor:number}>();
-    let orderedUnits=0,cancelledUnits=0,grossMinor=0,cancelledMinor=0,netMinor=0;
+    let orderedUnits=0,cancelledUnits=0,grossMinor=0,cancelledMinor=0,netMinor=0,purchaseCostMinor=0,grossProfitMinor=0,costKnownUnits=0,costUnknownUnits=0;
     for(const row of visibleRows){
       const group=grouped.get(row.categoryId)??[];group.push(row);grouped.set(row.categoryId,group);
       row.orderIds.forEach(id=>orderIds.add(id));
       orderedUnits+=row.ordered;cancelledUnits+=row.cancelled;grossMinor+=row.grossMinor;cancelledMinor+=row.cancelledMinor;netMinor+=row.netMinor;
+      purchaseCostMinor+=row.purchaseCostMinor;grossProfitMinor+=row.grossProfitMinor;costKnownUnits+=row.costKnownUnits;costUnknownUnits+=row.costUnknownUnits;
       for(const [reason,value] of row.reasons){const current=reasons.get(reason)??{units:0,amountMinor:0};current.units+=value.units;current.amountMinor+=value.amountMinor;reasons.set(reason,current);}
       for(const [day,value] of row.days){const current=days.get(day)??{orderIds:new Set<string>(),netMinor:0};value.orderIds.forEach(id=>current.orderIds.add(id));current.netMinor+=value.netMinor;days.set(day,current);}
     }
     return {
       rows:visibleRows,grouped,orderCount:orderIds.size,orderedUnits,cancelledUnits,netUnits:orderedUnits-cancelledUnits,
-      grossMinor,cancelledMinor,netMinor,averageOrderMinor:orderIds.size?Math.round(netMinor/orderIds.size):0,
+      grossMinor,cancelledMinor,netMinor,purchaseCostMinor,grossProfitMinor,costKnownUnits,costUnknownUnits,averageOrderMinor:orderIds.size?Math.round(netMinor/orderIds.size):0,
       reasons:[...reasons.entries()].sort((a,b)=>b[1].amountMinor-a[1].amountMinor),
       byDay:[...days.entries()].sort((a,b)=>a[0].localeCompare(b[0])).map(([day,value])=>({day,orders:value.orderIds.size,netMinor:value.netMinor})),
     };
@@ -182,6 +187,7 @@ export function ReportsAnalyticsPanel({ orders, categories, menuItems, currency 
     </div>
     {report.byDay.length>1&&<div className="rounded-xl border border-[#E2E8F0] bg-white p-4"><h3 className="mb-2 font-semibold">Day-wise summary</h3><div className="overflow-x-auto"><table className="w-full text-left text-sm"><thead><tr className="border-b text-xs text-[#617488]"><th className="py-2">Date</th><th>Orders</th><th>Total Sales</th></tr></thead><tbody>{report.byDay.map(day=><tr key={day.day} className="border-b last:border-0"><td className="py-2">{day.day}</td><td>{day.orders}</td><td>{money(day.netMinor,currency)}</td></tr>)}</tbody></table></div></div>}
     {report.reasons.length>0&&<div className="rounded-xl border border-[#E2E8F0] bg-white p-4"><h3 className="mb-2 font-semibold">Cancellation reasons</h3><div className="overflow-x-auto"><table className="w-full text-left text-sm"><thead><tr className="border-b text-xs text-[#617488]"><th className="py-2">Reason</th><th>Units cancelled</th><th>Cancelled amount</th></tr></thead><tbody>{report.reasons.map(([reason,value])=><tr key={reason} className="border-b last:border-0"><td className="py-2">{reason}</td><td>{value.units}</td><td className="text-red-700">{money(value.amountMinor,currency)}</td></tr>)}</tbody></table></div></div>}
+    <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3"><div className="rounded-xl border border-[#E2E8F0] bg-white p-4"><p className="text-xs text-[#617488]">Purchase cost of net sold items</p><p className="mt-1 text-xl font-bold text-[#071D35]">{money(report.purchaseCostMinor,currency)}</p></div><div className="rounded-xl border border-[#E2E8F0] bg-white p-4"><p className="text-xs text-[#617488]">Gross profit (before overheads)</p><p className={'mt-1 text-xl font-bold '+(report.grossProfitMinor<0?'text-red-700':'text-[#075E4F]')}>{money(report.grossProfitMinor,currency)}</p></div><div className="rounded-xl border border-[#E2E8F0] bg-white p-4"><p className="text-xs text-[#617488]">Cost data coverage</p><p className="mt-1 text-sm font-semibold">{report.costKnownUnits} units tracked · {report.costUnknownUnits} units missing cost</p></div></div>
     <div className="space-y-3">
       {[...report.grouped.entries()].sort((a,b)=>(categoryById.get(a[0])??'Uncategorized').localeCompare(categoryById.get(b[0])??'Uncategorized')).map(([id,rows])=>{
         const gross=rows.reduce((sum,row)=>sum+row.grossMinor,0);
@@ -189,9 +195,9 @@ export function ReportsAnalyticsPanel({ orders, categories, menuItems, currency 
         const net=rows.reduce((sum,row)=>sum+row.netMinor,0);
         return <div key={id} className="rounded-xl border border-[#E2E8F0] bg-white p-4">
           <div className="mb-3 flex flex-wrap justify-between gap-2"><h3 className="font-semibold text-[#071D35]">{categoryById.get(id)??'Uncategorized'}</h3><p className="text-sm font-semibold">{money(net,currency)} Total Sales</p></div>
-          <div className="overflow-x-auto"><table className="w-full min-w-[680px] text-left text-sm"><thead><tr className="border-b text-xs text-[#617488]"><th className="py-2">Item</th><th>Ordered</th><th>Cancelled</th><th>Net sold</th><th>Gross</th><th>Cancelled amount</th><th>Total Sales</th></tr></thead><tbody>
-            {rows.map(row=><tr key={row.id} className="border-b last:border-0"><td className="py-2 font-medium">{row.name}</td><td>{row.ordered}</td><td className="text-red-700">{row.cancelled}</td><td>{row.net}</td><td>{money(row.grossMinor,currency)}</td><td className="text-red-700">{money(row.cancelledMinor,currency)}</td><td className="font-semibold">{money(row.netMinor,currency)}</td></tr>)}
-            <tr className="border-t-2 font-semibold"><td className="py-2">Category total</td><td>{rows.reduce((s,r)=>s+r.ordered,0)}</td><td className="text-red-700">{rows.reduce((s,r)=>s+r.cancelled,0)}</td><td>{rows.reduce((s,r)=>s+r.net,0)}</td><td>{money(gross,currency)}</td><td className="text-red-700">{money(cancelled,currency)}</td><td>{money(net,currency)}</td></tr>
+          <div className="overflow-x-auto"><table className="w-full min-w-[680px] text-left text-sm"><thead><tr className="border-b text-xs text-[#617488]"><th className="py-2">Item</th><th>Ordered</th><th>Cancelled</th><th>Net sold</th><th>Gross</th><th>Cancelled amount</th><th>Total Sales</th><th>Purchase cost</th><th>Gross profit</th></tr></thead><tbody>
+            {rows.map(row=><tr key={row.id} className="border-b last:border-0"><td className="py-2 font-medium">{row.name}</td><td>{row.ordered}</td><td className="text-red-700">{row.cancelled}</td><td>{row.net}</td><td>{money(row.grossMinor,currency)}</td><td className="text-red-700">{money(row.cancelledMinor,currency)}</td><td className="font-semibold">{money(row.netMinor,currency)}</td><td>{row.costUnknownUnits?'Partial · ':''}{money(row.purchaseCostMinor,currency)}</td><td className={row.costUnknownUnits?'text-[#617488]':row.grossProfitMinor<0?'text-red-700':'font-semibold'}>{row.costUnknownUnits?'—':money(row.grossProfitMinor,currency)}</td></tr>)}
+            <tr className="border-t-2 font-semibold"><td className="py-2">Category total</td><td>{rows.reduce((s,r)=>s+r.ordered,0)}</td><td className="text-red-700">{rows.reduce((s,r)=>s+r.cancelled,0)}</td><td>{rows.reduce((s,r)=>s+r.net,0)}</td><td>{money(gross,currency)}</td><td className="text-red-700">{money(cancelled,currency)}</td><td>{money(net,currency)}</td><td>{money(rows.reduce((s,r)=>s+r.purchaseCostMinor,0),currency)}</td><td>{rows.some(r=>r.costUnknownUnits)?'Partial':'—'}</td></tr>
           </tbody></table></div>
         </div>;
       })}

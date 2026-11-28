@@ -1718,6 +1718,10 @@ export default {
           let nextSubtotal = 0;
           let cancelledMinor = 0;
           const newlyCancelled: Array<Record<string, unknown>> = [];
+          const beverageLineIds = currentItems.filter(item => item.itemType === 'beverage' && Number(item.quantity) > (desired.get(String(item.menuItemId)) ?? Number(item.quantity))).map(item => String(item.menuItemId));
+          const beverageStockSnaps = await Promise.all(beverageLineIds.map(id => tx.get(`restaurants/${restaurantId}/beverages/${id}`)));
+          const beverageStockById = new Map(beverageLineIds.map((id,index) => [id, beverageStockSnaps[index]]));
+          const beverageStockUpdates: Array<{id:string; data:Record<string,unknown>; updateTime?:string}> = [];
           for (const item of currentItems) {
             const itemId = String(item.menuItemId);
             const oldQty = Number(item.quantity);
@@ -1742,8 +1746,34 @@ export default {
                 cancelledAt: SERVER_TS_MARKER,
               });
             }
+            let nextItem = { ...item, quantity: newQty };
+            if (removed > 0 && item.itemType === 'beverage') {
+              const stockSnap = beverageStockById.get(itemId);
+              if (!stockSnap?.exists) throw new ApiError(412, 'failed-precondition', `Beverage stock record ${itemId} is missing; cancellation cannot safely restore stock.`);
+              const allocations = Array.isArray(item.costAllocations) ? (item.costAllocations as Array<Record<string,unknown>>).map(a=>({batchId:String(a.batchId),quantity:Number(a.quantity),unitCostMinor:Number(a.unitCostMinor)})) : [];
+              if (!allocations.length) throw new ApiError(412, 'failed-precondition', 'This beverage order has no FIFO allocation snapshot; manual stock reconciliation is required.');
+              const stockData = stockSnap.data()!;
+              const batches = Array.isArray(stockData.batches) ? (stockData.batches as Array<Record<string,unknown>>).map(b=>({...b})) : [];
+              const retained = allocations.map(a=>({...a}));
+              let restoreRemaining = removed;
+              for (let index=retained.length-1; index>=0 && restoreRemaining>0; index--) {
+                const allocation=retained[index];
+                const restore=Math.min(restoreRemaining,allocation.quantity);
+                const batch=batches.find(b=>String(b.batchId)===allocation.batchId);
+                if(!batch) throw new ApiError(412,'failed-precondition',`Original FIFO batch ${allocation.batchId} is missing.`);
+                batch.remainingQuantity=Number(batch.remainingQuantity||0)+restore;
+                allocation.quantity-=restore;
+                restoreRemaining-=restore;
+              }
+              if(restoreRemaining>0) throw new ApiError(412,'failed-precondition','FIFO allocations do not cover the cancelled quantity.');
+              const retainedAllocations=retained.filter(a=>a.quantity>0);
+              const retainedCost=retainedAllocations.reduce((sum,a)=>sum+a.quantity*a.unitCostMinor,0);
+              const stockAvailable=Number(stockData.stockAvailable||0)+removed;
+              beverageStockUpdates.push({id:itemId,data:{batches,stockAvailable,isAvailable:stockAvailable>0,updatedAt:SERVER_TS_MARKER},updateTime:stockSnap.updateTime});
+              nextItem={...nextItem,costAllocations:retainedAllocations,costTotalMinor:retainedCost,unitCostMinor:newQty>0?Math.floor(retainedCost/newQty):0};
+            }
             if (newQty > 0) {
-              nextItems.push({ ...item, quantity: newQty });
+              nextItems.push(nextItem);
               nextSubtotal += unitPrice * newQty;
             }
           }
@@ -1780,6 +1810,7 @@ export default {
             activeOrderCount: Math.max(0, Number(session.activeOrderCount || 0) - (allCancelled ? 1 : 0)),
             updatedAt: SERVER_TS_MARKER,
           };
+          for (const stockUpdate of beverageStockUpdates) tx.update(`restaurants/${restaurantId}/beverages/${stockUpdate.id}`, stockUpdate.data, stockUpdate.updateTime);
           tx.update(`restaurants/${restaurantId}/orders/${orderId}`, nextOrder, orderSnap.updateTime);
           tx.update(`restaurants/${restaurantId}/tableSessions/${sessionId}`, nextSession, sessionSnap.updateTime);
           writePosAudit(tx, db, restaurantId, 'order_items_modified', 'order', orderId, uid,

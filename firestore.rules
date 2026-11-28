@@ -475,7 +475,11 @@ service cloud.firestore {
 
       // Public-safe beverage catalogue mirror. Never expose private FIFO batch costs.
       match /beverageMenu/{beverageId} {
-        allow get, list: if isValidId(restaurantId) && isValidId(beverageId) && (
+        allow get: if isValidId(restaurantId) && isValidId(beverageId) && (
+          isSuperAdmin() || isActiveTenantOwner(restaurantId)
+          || (isPublishedRestaurant(restaurantId) && existing().isPublished == true)
+        );
+        allow list: if isValidId(restaurantId) && (
           isSuperAdmin() || isActiveTenantOwner(restaurantId)
           || (isPublishedRestaurant(restaurantId) && existing().isPublished == true)
         );
@@ -507,10 +511,10 @@ service cloud.firestore {
       // Tenant-scoped Common Beverages. Batch history is stored with the beverage document
       // so stock receipts and FIFO deductions can be committed atomically by the Order API.
       match /beverages/{beverageId} {
-        allow get, list: if isValidId(restaurantId) && isValidId(beverageId) && (
-          isSuperAdmin()
-          || isActiveTenantOwner(restaurantId)
+        allow get: if isValidId(restaurantId) && isValidId(beverageId) && (
+          isSuperAdmin() || isActiveTenantOwner(restaurantId)
         );
+        allow list: if isValidId(restaurantId) && (isSuperAdmin() || isActiveTenantOwner(restaurantId));
         allow create: if isValidId(restaurantId) && isValidId(beverageId)
           && (isSuperAdmin() || isActiveTenantOwner(restaurantId))
           && incoming().keys().hasAll(['id','restaurantId','name','description','priceMinor','currency','imageUrl','isPublished','isAvailable','stockAvailable','batches','sortOrder','createdAt','updatedAt'])

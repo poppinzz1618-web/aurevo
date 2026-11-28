@@ -2,7 +2,7 @@ import { getToken } from 'firebase/app-check';
 import { ensureAppCheckInitialized } from './app';
 import {
   collection, deleteDoc, doc, getDoc, getDocs, orderBy, query,
-  serverTimestamp, setDoc, updateDoc, where, runTransaction,
+  serverTimestamp, setDoc, updateDoc, where, runTransaction, writeBatch,
 } from 'firebase/firestore';
 import { getFirebaseServices } from './app';
 import { tenantPaths } from './paths';
@@ -85,27 +85,45 @@ export async function deleteOwnerMenuItem(restaurantId: string, itemId: string):
 export async function saveOwnerBeverage(restaurantId: string, input: { id?: string; name: string; description: string; price: number; imageUrl: string; isPublished: boolean; sortOrder: number; currency: string }): Promise<void> {
   const db = dbForOwner();
   const ref = input.id ? doc(db, tenantPaths.beverageDoc(restaurantId, input.id)) : doc(collection(db, tenantPaths.beveragesCollection(restaurantId)));
+  const publicRef = doc(db, tenantPaths.beverageMenuDoc(restaurantId, ref.id));
   const existing = input.id ? await getDoc(ref) : null;
   const previous = existing?.exists() ? existing.data() : {};
+  const stockAvailable = Number(previous?.stockAvailable ?? 0);
+  const timestamp = serverTimestamp();
   const payload = {
     id: ref.id, restaurantId, name: input.name.trim(), description: input.description.trim(),
     priceMinor: Math.round(input.price * 100), currency: input.currency,
     imageUrl: input.imageUrl.trim() || null, isPublished: input.isPublished,
-    isAvailable: Number(previous?.stockAvailable ?? 0) > 0, stockAvailable: Number(previous?.stockAvailable ?? 0),
+    isAvailable: stockAvailable > 0, stockAvailable,
     batches: Array.isArray(previous?.batches) ? previous!.batches : [],
-    sortOrder: input.sortOrder, updatedAt: serverTimestamp(),
+    sortOrder: input.sortOrder, updatedAt: timestamp,
   };
-  if (existing?.exists()) await updateDoc(ref, payload);
-  else await setDoc(ref, { ...payload, createdAt: serverTimestamp() });
+  const publicPayload = {
+    id: ref.id, restaurantId, name: payload.name, description: payload.description,
+    priceMinor: payload.priceMinor, currency: payload.currency, imageUrl: payload.imageUrl,
+    isPublished: payload.isPublished, isAvailable: payload.isAvailable,
+    stockAvailable: payload.stockAvailable, sortOrder: payload.sortOrder,
+    updatedAt: timestamp,
+  };
+  const batch = writeBatch(db);
+  if (existing?.exists()) {
+    batch.update(ref, payload);
+    batch.set(publicRef, publicPayload, { merge: true });
+  } else {
+    batch.set(ref, { ...payload, createdAt: timestamp });
+    batch.set(publicRef, { ...publicPayload, createdAt: timestamp });
+  }
+  await batch.commit();
 }
 export async function receiveBeverageStock(restaurantId: string, beverageId: string, input: { quantity: number; purchaseRate: number }): Promise<void> {
   if (!Number.isInteger(input.quantity) || input.quantity < 1 || input.quantity > 1000000) throw new Error('Enter a valid received quantity.');
   if (!Number.isFinite(input.purchaseRate) || input.purchaseRate < 0 || input.purchaseRate > 1000000) throw new Error('Enter a valid purchase rate.');
   const db = dbForOwner();
   const ref = doc(db, tenantPaths.beverageDoc(restaurantId, beverageId));
+  const publicRef = doc(db, tenantPaths.beverageMenuDoc(restaurantId, beverageId));
   await runTransaction(db, async transaction => {
-    const snapshot = await transaction.get(ref);
-    if (!snapshot.exists()) throw new Error('Beverage not found.');
+    const [snapshot, publicSnapshot] = await Promise.all([transaction.get(ref), transaction.get(publicRef)]);
+    if (!snapshot.exists() || !publicSnapshot.exists()) throw new Error('Beverage record not found. Please refresh and try again.');
     const current = snapshot.data() as BeverageItem;
     const batches = Array.isArray(current.batches) ? current.batches : [];
     const nextBatch = {
@@ -115,12 +133,9 @@ export async function receiveBeverageStock(restaurantId: string, beverageId: str
       remainingQuantity: input.quantity,
       unitCostMinor: Math.round(input.purchaseRate * 100),
     };
-    transaction.update(ref, {
-      batches: [...batches, nextBatch],
-      stockAvailable: Number(current.stockAvailable || 0) + input.quantity,
-      isAvailable: true,
-      updatedAt: serverTimestamp(),
-    });
+    const stockAvailable = Number(current.stockAvailable || 0) + input.quantity;
+    transaction.update(ref, { batches: [...batches, nextBatch], stockAvailable, isAvailable: true, updatedAt: serverTimestamp() });
+    transaction.update(publicRef, { stockAvailable, isAvailable: true, updatedAt: serverTimestamp() });
   });
 }
 export async function saveOwnerTable(restaurantId: string, restaurantSlug: string, input: { id?: string; tableNumber: string; label: string; seatCapacity: number; active: boolean }): Promise<void> {

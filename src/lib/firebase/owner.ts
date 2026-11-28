@@ -111,7 +111,7 @@ export async function saveOwnerBeverage(restaurantId: string, input: { id?: stri
       const stockAvailable = Number(previous.stockAvailable || 0);
       const { payload, publicPayload, timestamp } = buildPayload(stockAvailable, Array.isArray(previous.batches) ? previous.batches : []);
       transaction.update(ref, payload);
-      if (publicSnapshot.exists()) transaction.update(publicRef, { ...publicPayload, createdAt: publicSnapshot.data().createdAt });
+      if (publicSnapshot.exists()) transaction.update(publicRef, { ...publicPayload, createdAt: publicSnapshot.data().createdAt ?? timestamp });
       else transaction.set(publicRef, { ...publicPayload, createdAt: timestamp });
     });
   } else {

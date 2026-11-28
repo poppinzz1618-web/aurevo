@@ -59,6 +59,8 @@ export type {
   AuthSession,
   CreateVerifiedOrderRequest,
   CreateVerifiedOrderResponse,
+  BeverageItem,
+  BeverageStockBatch,
   DiningTable,
   FirestoreTimestamp,
   FirestoreWriteTimestamp,

@@ -1485,7 +1485,7 @@ export default {
               catItem.beverageData={...original,batches:nextBatches,stockAvailable:nextStock};
             }
             return {
-              menuItemId: entry.menuItemId, itemType: entry.itemType,
+              menuItemId: entry.menuItemId, ...(entry.itemType === 'beverage' ? { itemType: 'beverage' } : {}),
               categoryId: catItem.categoryId, name: catItem.name,
               unitPriceMinor: catItem.priceMinor, unitCostMinor,
               ...(costTotalMinor !== undefined ? { costTotalMinor } : {}),

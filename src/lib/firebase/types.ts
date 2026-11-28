@@ -180,6 +180,7 @@ export interface Order {
 
 export interface OrderRequestLineItem {
   menuItemId: string;
+  itemType?: 'menu' | 'beverage';
   quantity: number;
   notes?: string;
 }

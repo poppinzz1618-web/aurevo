@@ -1421,7 +1421,7 @@ export default {
               const beveragePriceMinor = data.priceMinor;
               const beverageStockAvailable = data.stockAvailable;
               if (data.restaurantId !== restaurantId || data.isPublished !== true || data.isAvailable !== true) throw new ApiError(412, 'failed-precondition', `Beverage ${itemId} is unavailable.`);
-              if (data.currency !== restaurantCurrency || typeof data.name !== 'string' || typeof beveragePriceMinor !== 'number' || !Number.isInteger(beveragePriceMinor) || beveragePriceMinor < 0 || beveragePriceMinor > MAX_PRICE_MINOR || publicData.isPublished !== true || publicData.priceMinor !== beveragePriceMinor) throw new ApiError(412, 'failed-precondition', `Beverage ${itemId} has invalid catalogue data.`);
+              if (data.currency !== restaurantCurrency || typeof data.name !== 'string' || typeof beveragePriceMinor !== 'number' || !Number.isInteger(beveragePriceMinor) || beveragePriceMinor < 0 || beveragePriceMinor > MAX_PRICE_MINOR || publicData.isPublished !== true || publicData.isAvailable !== true || publicData.priceMinor !== beveragePriceMinor) throw new ApiError(412, 'failed-precondition', `Beverage ${itemId} has invalid catalogue data.`);
               if (!Array.isArray(data.batches) || typeof beverageStockAvailable !== 'number' || !Number.isInteger(beverageStockAvailable) || beverageStockAvailable < 0) throw new ApiError(412, 'failed-precondition', `Beverage ${itemId} has invalid stock data.`);
               itemMap.set(key, { name:data.name.trim(), priceMinor:beveragePriceMinor, purchaseCostMinor:null, categoryId:'common-beverages', currency:restaurantCurrency, itemType:'beverage', beverageData:data, beverageUpdateTime:snap.updateTime, publicBeverageUpdateTime:publicSnap.updateTime });
               continue;
@@ -1486,7 +1486,7 @@ export default {
               const original=catItem.beverageData!;
               const nextStock=available-entry.quantity;
               tx.update(`restaurants/${restaurantId}/beverages/${entry.menuItemId}`,{
-                batches:nextBatches,stockAvailable:nextStock,isAvailable:nextStock>0,updatedAt:SERVER_TS_MARKER,
+                batches:nextBatches,isAvailable:nextStock>0,updatedAt:SERVER_TS_MARKER,
               },String(catItem.beverageUpdateTime||''));
               tx.update(`restaurants/${restaurantId}/beverageMenu/${entry.menuItemId}`,{
                 stockAvailable:nextStock,isAvailable:nextStock>0,updatedAt:SERVER_TS_MARKER,
@@ -1824,7 +1824,7 @@ export default {
           };
           for (const stockUpdate of beverageStockUpdates) {
             tx.update(`restaurants/${restaurantId}/beverages/${stockUpdate.id}`, stockUpdate.data, stockUpdate.updateTime);
-            tx.update(`restaurants/${restaurantId}/beverageMenu/${stockUpdate.id}`, { stockAvailable:Number(stockUpdate.data.stockAvailable), isAvailable:stockUpdate.data.isAvailable, updatedAt:SERVER_TS_MARKER }, stockUpdate.publicUpdateTime);
+            tx.update(`restaurants/${restaurantId}/beverageMenu/${stockUpdate.id}`, { isAvailable:stockUpdate.data.isAvailable, updatedAt:SERVER_TS_MARKER }, stockUpdate.publicUpdateTime);
           }
           tx.update(`restaurants/${restaurantId}/orders/${orderId}`, nextOrder, orderSnap.updateTime);
           tx.update(`restaurants/${restaurantId}/tableSessions/${sessionId}`, nextSession, sessionSnap.updateTime);

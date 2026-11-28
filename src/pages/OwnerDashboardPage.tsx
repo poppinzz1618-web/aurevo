@@ -22,7 +22,7 @@ export function OwnerDashboardPage() {
   const [busy,setBusy] = useState(false);
   const [message,setMessage] = useState('');
   const [category,setCategory] = useState({name:'',description:'',sortOrder:'0',isVisible:true});
-  const [item,setItem] = useState({categoryId:'',name:'',description:'',price:'0',imageUrl:'',isAvailable:true,isPublished:true,dietaryTags:''});
+  const [item,setItem] = useState({categoryId:'',name:'',description:'',price:'0',purchaseCost:'',imageUrl:'',isAvailable:true,isPublished:true,dietaryTags:''});
   const [table,setTable] = useState({tableNumber:'',label:'Table',seatCapacity:'2',active:true});
   const [ticket,setTicket] = useState('');
   const [editingOrderId,setEditingOrderId] = useState<string|null>(null);
@@ -56,7 +56,7 @@ export function OwnerDashboardPage() {
 
   async function saveProfile(e:FormEvent) { e.preventDefault(); await act(()=>saveOwnerProfile(session!.restaurantId!,{...profile,logoUrl:profile.logoUrl||null,coverImageUrl:profile.coverImageUrl||null}), 'Restaurant profile saved.'); }
   async function addCategory(e:FormEvent) { e.preventDefault(); await act(()=>saveOwnerCategory(session!.restaurantId!,{...category,sortOrder:Number(category.sortOrder)}),'Category saved.'); setCategory({name:'',description:'',sortOrder:'0',isVisible:true}); }
-  async function addItem(e:FormEvent) { e.preventDefault(); const selected=data?.categories.find(c=>c.id===item.categoryId); if(!selected) {setMessage('Create and select a category first.');return;} await act(()=>saveOwnerMenuItem(session!.restaurantId!,{...item,price:Number(item.price),currency:data!.restaurant.currency,categoryVisible:selected.isVisible,dietaryTags:item.dietaryTags.split(',').map(x=>x.trim()).filter(Boolean),sortOrder:data!.items.length}), 'Menu item saved.'); setItem({categoryId:'',name:'',description:'',price:'0',imageUrl:'',isAvailable:true,isPublished:true,dietaryTags:''}); }
+  async function addItem(e:FormEvent) { e.preventDefault(); const selected=data?.categories.find(c=>c.id===item.categoryId); if(!selected) {setMessage('Create and select a category first.');return;} await act(()=>saveOwnerMenuItem(session!.restaurantId!,{...item,price:Number(item.price),purchaseCost:item.purchaseCost.trim()===''?null:Number(item.purchaseCost),currency:data!.restaurant.currency,categoryVisible:selected.isVisible,dietaryTags:item.dietaryTags.split(',').map(x=>x.trim()).filter(Boolean),sortOrder:data!.items.length}), 'Menu item saved.'); setItem({categoryId:'',name:'',description:'',price:'0',imageUrl:'',isAvailable:true,isPublished:true,dietaryTags:''}); }
   async function addTable(e:FormEvent) { e.preventDefault(); await act(()=>saveOwnerTable(session!.restaurantId!,data!.restaurant.slug,{...table,seatCapacity:Number(table.seatCapacity)}),'Table and QR link created.'); setTable({tableNumber:'',label:'Table',seatCapacity:'2',active:true}); }
   async function saveOrderItems(orderId:string) {
     const order = data?.orders.find(candidate => candidate.id === orderId);

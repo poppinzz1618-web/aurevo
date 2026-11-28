@@ -18,6 +18,7 @@ export interface OwnerWorkspace {
   restaurant: RestaurantProfile;
   categories: MenuCategory[];
   items: MenuItem[];
+  beverages: BeverageItem[];
   tables: DiningTable[];
   orders: Order[];
   tickets: SupportTicket[];
@@ -31,6 +32,7 @@ export async function loadOwnerWorkspace(restaurantId: string): Promise<OwnerWor
   const [categories, items, beverages, tables, orders, tickets] = await Promise.all([
     getDocs(query(collection(db, tenantPaths.categoriesCollection(restaurantId)), orderBy('sortOrder', 'asc'))),
     getDocs(query(collection(db, tenantPaths.menuItemsCollection(restaurantId)), orderBy('sortOrder', 'asc'))),
+    getDocs(query(collection(db, tenantPaths.beveragesCollection(restaurantId)), orderBy('sortOrder', 'asc'))),
     getDocs(query(collection(db, tenantPaths.tablesCollection(restaurantId)), orderBy('tableNumber', 'asc'))),
     getDocs(query(collection(db, tenantPaths.ordersCollection(restaurantId)), orderBy('createdAt', 'desc'))),
     getDocs(query(collection(db, 'supportTickets'), where('restaurantId', '==', restaurantId), orderBy('createdAt', 'desc'))),
@@ -39,6 +41,7 @@ export async function loadOwnerWorkspace(restaurantId: string): Promise<OwnerWor
     restaurant: { id: restaurantSnap.id, ...restaurantSnap.data() } as RestaurantProfile,
     categories: categories.docs.map(d => ({ id: d.id, ...d.data() } as MenuCategory)),
     items: items.docs.map(d => ({ id: d.id, ...d.data() } as MenuItem)),
+    beverages: beverages.docs.map(d => ({ id: d.id, ...d.data() } as BeverageItem)),
     tables: tables.docs.map(d => ({ id: d.id, ...d.data() } as DiningTable)),
     orders: orders.docs.map(d => ({ id: d.id, ...d.data() } as Order)),
     tickets: tickets.docs.map(d => ({ id: d.id, ...d.data() } as SupportTicket)),

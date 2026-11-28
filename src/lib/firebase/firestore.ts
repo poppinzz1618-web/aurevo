@@ -303,11 +303,11 @@ export function subscribePublishedMenuBySlug(
         }
       );
 
-      const beveragesQuery = query(collection(services.db, tenantPaths.beveragesCollection(restaurantId)), where('isPublished', '==', true), orderBy('sortOrder', 'asc'), limit(200));
+      const beveragesQuery = query(collection(services.db, tenantPaths.beverageMenuCollection(restaurantId)), where('isPublished', '==', true), orderBy('sortOrder', 'asc'), limit(200));
       unsubBeverages = onSnapshot(beveragesQuery, snap => {
         readyBeverages = true;
         latestBeverages = snap.docs.map(entry => {
-          const b = { id:entry.id, ...(entry.data() as Omit<BeverageItem, 'id'>) };
+          const b = { id:entry.id, ...(entry.data() as Omit<BeverageMenuItem, 'id'>) };
           return { id:b.id, restaurantId, categoryId:'common-beverages', itemType:'beverage' as const, name:b.name, description:b.description||'', priceMinor:b.priceMinor, currency:b.currency, imageUrl:b.imageUrl||null, isAvailable:b.isAvailable===true && b.stockAvailable>0, isPublished:b.isPublished, categoryVisible:true, dietaryTags:[], sortOrder:b.sortOrder, createdAt:b.createdAt, updatedAt:b.updatedAt };
         });
         emitIfReady();

@@ -87,7 +87,9 @@ export async function saveOwnerBeverage(restaurantId: string, input: { id?: stri
   const ref = input.id ? doc(db, tenantPaths.beverageDoc(restaurantId, input.id)) : doc(collection(db, tenantPaths.beveragesCollection(restaurantId)));
   const publicRef = doc(db, tenantPaths.beverageMenuDoc(restaurantId, ref.id));
   const existing = input.id ? await getDoc(ref) : null;
+  const publicExisting = input.id ? await getDoc(publicRef) : null;
   const previous = existing?.exists() ? existing.data() : {};
+  const publicPrevious = publicExisting?.exists() ? publicExisting.data() : {};
   const stockAvailable = Number(previous?.stockAvailable ?? 0);
   const timestamp = serverTimestamp();
   const payload = {
@@ -103,6 +105,7 @@ export async function saveOwnerBeverage(restaurantId: string, input: { id?: stri
     priceMinor: payload.priceMinor, currency: payload.currency, imageUrl: payload.imageUrl,
     isPublished: payload.isPublished, isAvailable: payload.isAvailable,
     sortOrder: payload.sortOrder,
+    createdAt: publicPrevious.createdAt ?? timestamp,
     updatedAt: timestamp,
   };
   const batch = writeBatch(db);
@@ -111,7 +114,7 @@ export async function saveOwnerBeverage(restaurantId: string, input: { id?: stri
     batch.set(publicRef, publicPayload, { merge: true });
   } else {
     batch.set(ref, { ...payload, createdAt: timestamp });
-    batch.set(publicRef, { ...publicPayload, createdAt: timestamp });
+    batch.set(publicRef, publicPayload);
   }
   await batch.commit();
 }

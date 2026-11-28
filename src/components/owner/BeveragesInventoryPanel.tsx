@@ -1,6 +1,5 @@
 import { useState, type FormEvent } from 'react';
 import { receiveBeverageStock, saveOwnerBeverage } from '../../lib/firebase/owner';
-import type { BeverageItem } from '../../lib/firebase/types';
 import type { OwnerWorkspace } from '../../lib/firebase/owner';
 
 interface Props { data: OwnerWorkspace; restaurantId: string; onRefresh: () => Promise<void>; }

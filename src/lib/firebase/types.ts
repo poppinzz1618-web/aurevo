@@ -134,12 +134,14 @@ export interface DiningTable {
 
 export interface OrderLineItem {
   menuItemId: string;
+  itemType?: 'menu' | 'beverage';
   categoryId?: string;
   name: string;
   unitPriceMinor: number;
   /** Purchase cost snapshot captured when the order is accepted. */
   unitCostMinor?: number | null;
   costTotalMinor?: number;
+  costAllocations?: Array<{ batchId: string; quantity: number; unitCostMinor: number }>;
   quantity: number;
   notes?: string;
 }

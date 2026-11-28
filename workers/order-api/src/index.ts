@@ -1,5 +1,6 @@
 /**
  * AUREVO Spark-Safe Cloudflare Worker — Smart POS & Verified Order API
+ * Production redeploy marker: ensure the merged main-branch registration fixes are deployed.
  *
  * Designed for direct deployment to `aurevo-order-api.poppinzz1618.workers.dev`
  * (zero Node.js built-ins; uses Web Crypto RS256 + Firestore v1 REST transactions).

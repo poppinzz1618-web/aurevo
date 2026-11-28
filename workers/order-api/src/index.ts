@@ -1404,22 +1404,26 @@ export default {
           }
 
           const uniqueLineKeys = Array.from(new Set(normalizedItems.map(i => i.itemType + ':' + i.menuItemId)));
-          const itemMap = new Map<string, { name:string; priceMinor:number; purchaseCostMinor:number|null; categoryId:string; currency:string; itemType:'menu'|'beverage'; beverageData?:Record<string,unknown>; beverageUpdateTime?:string }>();
+          const itemMap = new Map<string, { name:string; priceMinor:number; purchaseCostMinor:number|null; categoryId:string; currency:string; itemType:'menu'|'beverage'; beverageData?:Record<string,unknown>; beverageUpdateTime?:string; publicBeverageUpdateTime?:string }>();
           const uniqueCategoryIds = new Set<string>();
           for (const key of uniqueLineKeys) {
             const separator = key.indexOf(':');
             const itemType = key.slice(0, separator) as 'menu'|'beverage';
             const itemId = key.slice(separator + 1);
             if (itemType === 'beverage') {
-              const snap = await tx.get(`restaurants/${restaurantId}/beverages/${itemId}`);
-              if (!snap.exists) throw new ApiError(404, 'not-found', `Beverage ${itemId} not found.`);
+              const [snap, publicSnap] = await Promise.all([
+                tx.get(`restaurants/${restaurantId}/beverages/${itemId}`),
+                tx.get(`restaurants/${restaurantId}/beverageMenu/${itemId}`),
+              ]);
+              if (!snap.exists || !publicSnap.exists) throw new ApiError(404, 'not-found', `Beverage ${itemId} not found.`);
               const data = snap.data()!;
+              const publicData = publicSnap.data()!;
               const beveragePriceMinor = data.priceMinor;
               const beverageStockAvailable = data.stockAvailable;
               if (data.restaurantId !== restaurantId || data.isPublished !== true || data.isAvailable !== true) throw new ApiError(412, 'failed-precondition', `Beverage ${itemId} is unavailable.`);
-              if (data.currency !== restaurantCurrency || typeof data.name !== 'string' || typeof beveragePriceMinor !== 'number' || !Number.isInteger(beveragePriceMinor) || beveragePriceMinor < 0 || beveragePriceMinor > MAX_PRICE_MINOR) throw new ApiError(412, 'failed-precondition', `Beverage ${itemId} has invalid catalogue data.`);
+              if (data.currency !== restaurantCurrency || typeof data.name !== 'string' || typeof beveragePriceMinor !== 'number' || !Number.isInteger(beveragePriceMinor) || beveragePriceMinor < 0 || beveragePriceMinor > MAX_PRICE_MINOR || publicData.isPublished !== true || publicData.priceMinor !== beveragePriceMinor) throw new ApiError(412, 'failed-precondition', `Beverage ${itemId} has invalid catalogue data.`);
               if (!Array.isArray(data.batches) || typeof beverageStockAvailable !== 'number' || !Number.isInteger(beverageStockAvailable) || beverageStockAvailable < 0) throw new ApiError(412, 'failed-precondition', `Beverage ${itemId} has invalid stock data.`);
-              itemMap.set(key, { name:data.name.trim(), priceMinor:beveragePriceMinor, purchaseCostMinor:null, categoryId:'common-beverages', currency:restaurantCurrency, itemType:'beverage', beverageData:data, beverageUpdateTime:snap.updateTime });
+              itemMap.set(key, { name:data.name.trim(), priceMinor:beveragePriceMinor, purchaseCostMinor:null, categoryId:'common-beverages', currency:restaurantCurrency, itemType:'beverage', beverageData:data, beverageUpdateTime:snap.updateTime, publicBeverageUpdateTime:publicSnap.updateTime });
               continue;
             }
             const snap = await tx.get(`restaurants/${restaurantId}/menuItems/${itemId}`);
@@ -1484,6 +1488,9 @@ export default {
               tx.update(`restaurants/${restaurantId}/beverages/${entry.menuItemId}`,{
                 batches:nextBatches,stockAvailable:nextStock,isAvailable:nextStock>0,updatedAt:SERVER_TS_MARKER,
               },String(catItem.beverageUpdateTime||''));
+              tx.update(`restaurants/${restaurantId}/beverageMenu/${entry.menuItemId}`,{
+                stockAvailable:nextStock,isAvailable:nextStock>0,updatedAt:SERVER_TS_MARKER,
+              },String(catItem.publicBeverageUpdateTime||''));
               catItem.beverageData={...original,batches:nextBatches,stockAvailable:nextStock};
             }
             return {
@@ -1722,8 +1729,9 @@ export default {
           const newlyCancelled: Array<Record<string, unknown>> = [];
           const beverageLineIds = currentItems.filter(item => item.itemType === 'beverage' && Number(item.quantity) > (desired.get(String(item.menuItemId)) ?? Number(item.quantity))).map(item => String(item.menuItemId));
           const beverageStockSnaps = await Promise.all(beverageLineIds.map(id => tx.get(`restaurants/${restaurantId}/beverages/${id}`)));
-          const beverageStockById = new Map(beverageLineIds.map((id,index) => [id, beverageStockSnaps[index]]));
-          const beverageStockUpdates: Array<{id:string; data:Record<string,unknown>; updateTime?:string}> = [];
+          const beveragePublicSnaps = await Promise.all(beverageLineIds.map(id => tx.get(`restaurants/${restaurantId}/beverageMenu/${id}`)));
+          const beverageStockById = new Map(beverageLineIds.map((id,index) => [id, { privateSnap:beverageStockSnaps[index], publicSnap:beveragePublicSnaps[index] }]));
+          const beverageStockUpdates: Array<{id:string; data:Record<string,unknown>; updateTime?:string; publicUpdateTime?:string}> = [];
           for (const item of currentItems) {
             const itemId = String(item.menuItemId);
             const oldQty = Number(item.quantity);
@@ -1750,8 +1758,10 @@ export default {
             }
             let nextItem: Record<string, unknown> = { ...item, quantity: newQty };
             if (removed > 0 && item.itemType === 'beverage') {
-              const stockSnap = beverageStockById.get(itemId);
-              if (!stockSnap?.exists) throw new ApiError(412, 'failed-precondition', `Beverage stock record ${itemId} is missing; cancellation cannot safely restore stock.`);
+              const stockPair = beverageStockById.get(itemId);
+              const stockSnap = stockPair?.privateSnap;
+              const publicStockSnap = stockPair?.publicSnap;
+              if (!stockSnap?.exists || !publicStockSnap?.exists) throw new ApiError(412, 'failed-precondition', `Beverage stock record ${itemId} is missing; cancellation cannot safely restore stock.`);
               const allocations = Array.isArray(item.costAllocations) ? (item.costAllocations as Array<Record<string,unknown>>).map(a=>({batchId:String(a.batchId),quantity:Number(a.quantity),unitCostMinor:Number(a.unitCostMinor)})) : [];
               if (!allocations.length) throw new ApiError(412, 'failed-precondition', 'This beverage order has no FIFO allocation snapshot; manual stock reconciliation is required.');
               const stockData = stockSnap.data()!;
@@ -1771,7 +1781,7 @@ export default {
               const retainedAllocations=retained.filter(a=>a.quantity>0);
               const retainedCost=retainedAllocations.reduce((sum,a)=>sum+a.quantity*a.unitCostMinor,0);
               const stockAvailable=Number(stockData.stockAvailable||0)+removed;
-              beverageStockUpdates.push({id:itemId,data:{batches,stockAvailable,isAvailable:stockAvailable>0,updatedAt:SERVER_TS_MARKER},updateTime:stockSnap.updateTime});
+              beverageStockUpdates.push({id:itemId,data:{batches,stockAvailable,isAvailable:stockAvailable>0,updatedAt:SERVER_TS_MARKER},updateTime:stockSnap.updateTime,publicUpdateTime:publicStockSnap.updateTime});
               nextItem={...nextItem,costAllocations:retainedAllocations,costTotalMinor:retainedCost,unitCostMinor:newQty>0?Math.floor(retainedCost/newQty):0};
             }
             if (newQty > 0) {
@@ -1812,7 +1822,10 @@ export default {
             activeOrderCount: Math.max(0, Number(session.activeOrderCount || 0) - (allCancelled ? 1 : 0)),
             updatedAt: SERVER_TS_MARKER,
           };
-          for (const stockUpdate of beverageStockUpdates) tx.update(`restaurants/${restaurantId}/beverages/${stockUpdate.id}`, stockUpdate.data, stockUpdate.updateTime);
+          for (const stockUpdate of beverageStockUpdates) {
+            tx.update(`restaurants/${restaurantId}/beverages/${stockUpdate.id}`, stockUpdate.data, stockUpdate.updateTime);
+            tx.update(`restaurants/${restaurantId}/beverageMenu/${stockUpdate.id}`, { stockAvailable:Number(stockUpdate.data.stockAvailable), isAvailable:stockUpdate.data.isAvailable, updatedAt:SERVER_TS_MARKER }, stockUpdate.publicUpdateTime);
+          }
           tx.update(`restaurants/${restaurantId}/orders/${orderId}`, nextOrder, orderSnap.updateTime);
           tx.update(`restaurants/${restaurantId}/tableSessions/${sessionId}`, nextSession, sessionSnap.updateTime);
           writePosAudit(tx, db, restaurantId, 'order_items_modified', 'order', orderId, uid,

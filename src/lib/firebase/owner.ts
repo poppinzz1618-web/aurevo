@@ -86,37 +86,41 @@ export async function saveOwnerBeverage(restaurantId: string, input: { id?: stri
   const db = dbForOwner();
   const ref = input.id ? doc(db, tenantPaths.beverageDoc(restaurantId, input.id)) : doc(collection(db, tenantPaths.beveragesCollection(restaurantId)));
   const publicRef = doc(db, tenantPaths.beverageMenuDoc(restaurantId, ref.id));
-  const existing = input.id ? await getDoc(ref) : null;
-  const publicExisting = input.id ? await getDoc(publicRef) : null;
-  const previous = existing?.exists() ? existing.data() : {};
-  const publicPrevious = publicExisting?.exists() ? publicExisting.data() : {};
-  const stockAvailable = Number(previous?.stockAvailable ?? 0);
-  const timestamp = serverTimestamp();
-  const payload = {
-    id: ref.id, restaurantId, name: input.name.trim(), description: input.description.trim(),
-    priceMinor: Math.round(input.price * 100), currency: input.currency,
-    imageUrl: input.imageUrl.trim() || null, isPublished: input.isPublished,
-    isAvailable: stockAvailable > 0, stockAvailable,
-    batches: Array.isArray(previous?.batches) ? previous!.batches : [],
-    sortOrder: input.sortOrder, updatedAt: timestamp,
+  const buildPayload = (stockAvailable:number, batches:unknown[]) => {
+    const timestamp = serverTimestamp();
+    const payload = {
+      id: ref.id, restaurantId, name: input.name.trim(), description: input.description.trim(),
+      priceMinor: Math.round(input.price * 100), currency: input.currency,
+      imageUrl: input.imageUrl.trim() || null, isPublished: input.isPublished,
+      isAvailable: stockAvailable > 0, stockAvailable, batches,
+      sortOrder: input.sortOrder, updatedAt: timestamp,
+    };
+    const publicPayload = {
+      id: ref.id, restaurantId, name: payload.name, description: payload.description,
+      priceMinor: payload.priceMinor, currency: payload.currency, imageUrl: payload.imageUrl,
+      isPublished: payload.isPublished, isAvailable: payload.isAvailable,
+      sortOrder: payload.sortOrder, updatedAt: timestamp,
+    };
+    return { payload, publicPayload, timestamp };
   };
-  const publicPayload = {
-    id: ref.id, restaurantId, name: payload.name, description: payload.description,
-    priceMinor: payload.priceMinor, currency: payload.currency, imageUrl: payload.imageUrl,
-    isPublished: payload.isPublished, isAvailable: payload.isAvailable,
-    sortOrder: payload.sortOrder,
-    createdAt: publicPrevious.createdAt ?? timestamp,
-    updatedAt: timestamp,
-  };
-  const batch = writeBatch(db);
-  if (existing?.exists()) {
-    batch.update(ref, payload);
-    batch.set(publicRef, publicPayload, { merge: true });
+  if (input.id) {
+    await runTransaction(db, async transaction => {
+      const [snapshot, publicSnapshot] = await Promise.all([transaction.get(ref), transaction.get(publicRef)]);
+      if (!snapshot.exists()) throw new Error('Beverage not found.');
+      const previous = snapshot.data() as BeverageItem;
+      const stockAvailable = Number(previous.stockAvailable || 0);
+      const { payload, publicPayload, timestamp } = buildPayload(stockAvailable, Array.isArray(previous.batches) ? previous.batches : []);
+      transaction.update(ref, payload);
+      if (publicSnapshot.exists()) transaction.update(publicRef, { ...publicPayload, createdAt: publicSnapshot.data().createdAt });
+      else transaction.set(publicRef, { ...publicPayload, createdAt: timestamp });
+    });
   } else {
+    const { payload, publicPayload, timestamp } = buildPayload(0, []);
+    const batch = writeBatch(db);
     batch.set(ref, { ...payload, createdAt: timestamp });
-    batch.set(publicRef, publicPayload);
+    batch.set(publicRef, { ...publicPayload, createdAt: timestamp });
+    await batch.commit();
   }
-  await batch.commit();
 }
 export async function receiveBeverageStock(restaurantId: string, beverageId: string, input: { quantity: number; purchaseRate: number }): Promise<void> {
   if (!Number.isInteger(input.quantity) || input.quantity < 1 || input.quantity > 1000000) throw new Error('Enter a valid received quantity.');

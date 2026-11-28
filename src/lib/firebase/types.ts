@@ -83,6 +83,8 @@ export interface MenuItem {
   description: string;
   /** Stored in minor currency units (e.g. cents) to avoid floating-point drift */
   priceMinor: number;
+  /** Optional purchase cost per item in minor currency units; null means not configured. */
+  purchaseCostMinor?: number | null;
   currency: string;
   imageUrl: string | null;
   isAvailable: boolean;
@@ -111,6 +113,8 @@ export interface OrderLineItem {
   categoryId?: string;
   name: string;
   unitPriceMinor: number;
+  /** Purchase cost snapshot captured when the order is accepted. */
+  unitCostMinor?: number | null;
   quantity: number;
   notes?: string;
 }

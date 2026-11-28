@@ -1414,10 +1414,12 @@ export default {
               const snap = await tx.get(`restaurants/${restaurantId}/beverages/${itemId}`);
               if (!snap.exists) throw new ApiError(404, 'not-found', `Beverage ${itemId} not found.`);
               const data = snap.data()!;
+              const beveragePriceMinor = data.priceMinor;
+              const beverageStockAvailable = data.stockAvailable;
               if (data.restaurantId !== restaurantId || data.isPublished !== true || data.isAvailable !== true) throw new ApiError(412, 'failed-precondition', `Beverage ${itemId} is unavailable.`);
-              if (data.currency !== restaurantCurrency || typeof data.name !== 'string' || typeof data.priceMinor !== 'number' || !Number.isInteger(data.priceMinor) || data.priceMinor < 0 || data.priceMinor > MAX_PRICE_MINOR) throw new ApiError(412, 'failed-precondition', `Beverage ${itemId} has invalid catalogue data.`);
-              if (!Array.isArray(data.batches) || typeof data.stockAvailable !== 'number' || !Number.isInteger(data.stockAvailable) || data.stockAvailable < 0) throw new ApiError(412, 'failed-precondition', `Beverage ${itemId} has invalid stock data.`);
-              itemMap.set(key, { name:data.name.trim(), priceMinor:Number(data.priceMinor), purchaseCostMinor:null, categoryId:'common-beverages', currency:restaurantCurrency, itemType:'beverage', beverageData:data, beverageUpdateTime:snap.updateTime });
+              if (data.currency !== restaurantCurrency || typeof data.name !== 'string' || typeof beveragePriceMinor !== 'number' || !Number.isInteger(beveragePriceMinor) || beveragePriceMinor < 0 || beveragePriceMinor > MAX_PRICE_MINOR) throw new ApiError(412, 'failed-precondition', `Beverage ${itemId} has invalid catalogue data.`);
+              if (!Array.isArray(data.batches) || typeof beverageStockAvailable !== 'number' || !Number.isInteger(beverageStockAvailable) || beverageStockAvailable < 0) throw new ApiError(412, 'failed-precondition', `Beverage ${itemId} has invalid stock data.`);
+              itemMap.set(key, { name:data.name.trim(), priceMinor:beveragePriceMinor, purchaseCostMinor:null, categoryId:'common-beverages', currency:restaurantCurrency, itemType:'beverage', beverageData:data, beverageUpdateTime:snap.updateTime });
               continue;
             }
             const snap = await tx.get(`restaurants/${restaurantId}/menuItems/${itemId}`);

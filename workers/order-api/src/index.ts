@@ -916,6 +916,7 @@ function normalizeAndValidateOrderBody(body: Record<string, unknown>): {
   }
 
   const normalizedItems: NormalizedOrderLineInput[] = [];
+  const seenLineKeys = new Set<string>();
   let totalUnits = 0;
 
   for (let i = 0; i < body.items.length; i += 1) {
@@ -925,6 +926,9 @@ function normalizeAndValidateOrderBody(body: Record<string, unknown>): {
     }
     const menuItemId = assertId(entry.menuItemId, `menuItemId at index ${i}`);
     const itemType = entry.itemType === 'beverage' ? 'beverage' : 'menu';
+    const lineKey = itemType + ':' + menuItemId;
+    if (seenLineKeys.has(lineKey)) throw new ApiError(400, 'invalid-argument', 'Duplicate item lines are not allowed.');
+    seenLineKeys.add(lineKey);
 
     const quantity = entry.quantity;
     if (
@@ -1455,6 +1459,7 @@ export default {
             const catItem = itemMap.get(entry.itemType + ':' + entry.menuItemId)!;
             subtotalMinor += catItem.priceMinor * entry.quantity;
             let unitCostMinor = catItem.purchaseCostMinor;
+            let costTotalMinor: number | undefined;
             let costAllocations: Array<{batchId:string;quantity:number;unitCostMinor:number}> | undefined;
             if (catItem.itemType === 'beverage') {
               const batches = (catItem.beverageData?.batches as Array<Record<string,unknown>>).map(batch => ({
@@ -1471,6 +1476,7 @@ export default {
                 return {...batch,remainingQuantity:batch.remainingQuantity-take};
               });
               unitCostMinor=entry.quantity>0?Math.floor(cost/entry.quantity):0;
+              costTotalMinor=cost;
               const original=catItem.beverageData!;
               const nextStock=available-entry.quantity;
               tx.update(`restaurants/${restaurantId}/beverages/${entry.menuItemId}`,{
@@ -1482,6 +1488,7 @@ export default {
               menuItemId: entry.menuItemId, itemType: entry.itemType,
               categoryId: catItem.categoryId, name: catItem.name,
               unitPriceMinor: catItem.priceMinor, unitCostMinor,
+              ...(costTotalMinor !== undefined ? { costTotalMinor } : {}),
               ...(costAllocations ? { costAllocations } : {}),
               quantity: entry.quantity, ...(entry.notes !== undefined ? { notes: entry.notes } : {}),
             };

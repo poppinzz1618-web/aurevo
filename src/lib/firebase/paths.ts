@@ -43,6 +43,12 @@ export const tenantPaths = {
   beverageDoc: (restaurantId: string, beverageId: string) =>
     `restaurants/${assertValidFirestoreId(restaurantId, 'restaurantId')}/beverages/${assertValidFirestoreId(beverageId, 'beverageId')}`,
 
+  beverageMenuCollection: (restaurantId: string) =>
+    `restaurants/${assertValidFirestoreId(restaurantId, 'restaurantId')}/beverageMenu`,
+
+  beverageMenuDoc: (restaurantId: string, beverageId: string) =>
+    `restaurants/${assertValidFirestoreId(restaurantId, 'restaurantId')}/beverageMenu/${assertValidFirestoreId(beverageId, 'beverageId')}`,
+
   menuItemsCollection: (restaurantId: string) =>
     `${FIRESTORE_COLLECTIONS.restaurants}/${assertValidFirestoreId(restaurantId, 'restaurantId')}/menuItems`,
 

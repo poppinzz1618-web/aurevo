@@ -47,7 +47,7 @@ export function addItemToCart(
   cart: CartLineItem[],
   menuItem: Pick<
     MenuItem,
-    'id' | 'name' | 'priceMinor' | 'currency' | 'imageUrl' | 'isAvailable'
+    'id' | 'name' | 'priceMinor' | 'currency' | 'imageUrl' | 'isAvailable' | 'itemType'
   >,
   quantityToAdd = 1,
   notes?: string

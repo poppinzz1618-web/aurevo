@@ -30,6 +30,7 @@ import type {
   DiningTable,
   MenuCategory,
   MenuItem,
+  BeverageMenuItem,
   Order,
   OrderRequestLineItem,
   OrderStatus,
@@ -124,10 +125,8 @@ export async function fetchPublishedMenuBySlug(
       limit(500)
     );
 
-    const [categoriesSnap, itemsSnap] = await Promise.all([
-      getDocs(categoriesQuery),
-      getDocs(itemsQuery),
-    ]);
+    const beveragesQuery = query(collection(services.db, tenantPaths.beverageMenuCollection(restaurantId)), where('isPublished', '==', true), orderBy('sortOrder', 'asc'), limit(200));
+    const [categoriesSnap, itemsSnap, beveragesSnap] = await Promise.all([getDocs(categoriesQuery), getDocs(itemsQuery), getDocs(beveragesQuery)]);
 
     const categories: MenuCategory[] = categoriesSnap.docs.map((entry) => ({
       id: entry.id,
@@ -143,10 +142,9 @@ export async function fetchPublishedMenuBySlug(
       }))
       .filter((item) => visibleCategoryIds.has(item.categoryId));
 
-    return {
-      ok: true,
-      data: { restaurant, categories, items },
-    };
+    const beverages: MenuItem[] = beveragesSnap.docs.map(entry => { const b = { id: entry.id, ...(entry.data() as Omit<BeverageMenuItem, 'id'>) }; return { id:b.id, restaurantId, categoryId:'common-beverages', itemType:'beverage' as const, name:b.name, description:b.description||'', priceMinor:b.priceMinor, currency:b.currency, imageUrl:b.imageUrl||null, isAvailable:b.isAvailable===true, isPublished:b.isPublished, categoryVisible:true, dietaryTags:[], sortOrder:b.sortOrder, createdAt:b.createdAt, updatedAt:b.updatedAt }; });
+    const beverageCategory: MenuCategory = { id:'common-beverages', restaurantId, name:'Common Beverages', description:'Bottled drinks and other stocked beverages', sortOrder:9999, isVisible:true, createdAt:restaurant.createdAt, updatedAt:restaurant.updatedAt };
+    return { ok: true, data: { restaurant, categories:[...categories, ...(beverages.length?[beverageCategory]:[])], items:[...items, ...beverages] } };
   } catch (error) {
     return { ok: false, error: mapFirebaseError(error) };
   }
@@ -182,11 +180,14 @@ export function subscribePublishedMenuBySlug(
   let unsubRestaurant: Unsubscribe | null = null;
   let unsubCategories: Unsubscribe | null = null;
   let unsubItems: Unsubscribe | null = null;
+  let unsubBeverages: Unsubscribe | null = null;
 
   const cleanupListeners = () => {
     unsubRestaurant?.();
     unsubCategories?.();
     unsubItems?.();
+    unsubBeverages?.();
+    unsubBeverages = null;
     unsubRestaurant = null;
     unsubCategories = null;
     unsubItems = null;
@@ -212,12 +213,14 @@ export function subscribePublishedMenuBySlug(
       let latestRestaurant: RestaurantProfile | null = null;
       let latestCategories: MenuCategory[] = [];
       let latestItems: MenuItem[] = [];
+      let latestBeverages: MenuItem[] = [];
+      let readyBeverages = false;
       let readyRestaurant = false;
       let readyCategories = false;
       let readyItems = false;
 
       const emitIfReady = () => {
-        if (cancelled || !readyRestaurant || !readyCategories || !readyItems) {
+        if (cancelled || !readyRestaurant || !readyCategories || !readyItems || !readyBeverages) {
           return;
         }
         if (
@@ -236,11 +239,8 @@ export function subscribePublishedMenuBySlug(
           visibleCategoryIds.has(item.categoryId)
         );
 
-        onData({
-          restaurant: latestRestaurant,
-          categories: latestCategories,
-          items: publishedItems,
-        });
+        const beverageCategory: MenuCategory = { id:'common-beverages', restaurantId, name:'Common Beverages', description:'Bottled drinks and other stocked beverages', sortOrder:9999, isVisible:true, createdAt:latestRestaurant.createdAt, updatedAt:latestRestaurant.updatedAt };
+        onData({ restaurant:latestRestaurant, categories:[...latestCategories, ...(latestBeverages.length?[beverageCategory]:[])], items:[...publishedItems, ...latestBeverages] });
       };
 
       unsubRestaurant = onSnapshot(
@@ -302,6 +302,16 @@ export function subscribePublishedMenuBySlug(
           if (!cancelled) onError(mapFirebaseError(error));
         }
       );
+
+      const beveragesQuery = query(collection(services.db, tenantPaths.beverageMenuCollection(restaurantId)), where('isPublished', '==', true), orderBy('sortOrder', 'asc'), limit(200));
+      unsubBeverages = onSnapshot(beveragesQuery, snap => {
+        readyBeverages = true;
+        latestBeverages = snap.docs.map(entry => {
+          const b = { id:entry.id, ...(entry.data() as Omit<BeverageMenuItem, 'id'>) };
+          return { id:b.id, restaurantId, categoryId:'common-beverages', itemType:'beverage' as const, name:b.name, description:b.description||'', priceMinor:b.priceMinor, currency:b.currency, imageUrl:b.imageUrl||null, isAvailable:b.isAvailable===true, isPublished:b.isPublished, categoryVisible:true, dietaryTags:[], sortOrder:b.sortOrder, createdAt:b.createdAt, updatedAt:b.updatedAt };
+        });
+        emitIfReady();
+      }, error => { if (!cancelled) onError(mapFirebaseError(error)); });
     } catch (error) {
       if (!cancelled) {
         onError(mapFirebaseError(error));
@@ -401,6 +411,7 @@ export async function submitCustomerOrder(
       tableNumber: input.tableNumber.trim(),
       items: input.items.map((item) => ({
         menuItemId: item.menuItemId.trim(),
+        itemType: item.itemType ?? 'menu',
         quantity: item.quantity,
         ...(item.notes?.trim() ? { notes: item.notes.trim() } : {}),
       })),

@@ -21,7 +21,7 @@ import {
   updateDoc,
   where,
 } from 'firebase/firestore';
-import { afterAll, beforeAll, beforeEach, describe, it } from 'vitest';
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 
 const PROJECT_ID = process.env.GCLOUD_PROJECT || 'demo-aurevo-rules-test';
 const RULES_PATH = path.resolve(process.cwd(), 'firestore.rules');
@@ -151,6 +151,19 @@ async function seedBaselineData() {
       sortOrder: 3,
       createdAt: now,
       updatedAt: now,
+    });
+
+    await setDoc(doc(db, 'restaurants/rest_a/beverages/bev_water'), {
+      id: 'bev_water', restaurantId: 'rest_a', name: 'Mineral Water', description: '',
+      priceMinor: 2000, currency: 'USD', imageUrl: null, isPublished: true, isAvailable: true,
+      stockAvailable: 90,
+      batches: [{ batchId: 'batch_1', receivedAt: '2026-01-01T00:00:00.000Z', receivedQuantity: 100, remainingQuantity: 90, unitCostMinor: 1000 }],
+      sortOrder: 1, createdAt: now, updatedAt: now,
+    });
+    await setDoc(doc(db, 'restaurants/rest_a/beverageMenu/bev_water'), {
+      id: 'bev_water', restaurantId: 'rest_a', name: 'Mineral Water', description: '',
+      priceMinor: 2000, currency: 'USD', imageUrl: null, isPublished: true, isAvailable: true,
+      sortOrder: 1, createdAt: now, updatedAt: now,
     });
 
     await setDoc(doc(db, 'restaurants/rest_a/orders/order_a1'), {
@@ -294,6 +307,25 @@ describe('AUREVO Firestore Security Rules', () => {
         )
       )
     );
+  });
+
+  it('keeps FIFO purchase batches private while exposing only safe beverage menu fields', async () => {
+    const anonDb = testEnv.unauthenticatedContext().firestore();
+    await assertFails(getDoc(doc(anonDb, 'restaurants/rest_a/beverages/bev_water')));
+    await assertFails(getDocs(collection(anonDb, 'restaurants/rest_a/beverages')));
+    const publicSnap = await assertSucceeds(getDoc(doc(anonDb, 'restaurants/rest_a/beverageMenu/bev_water')));
+    expect(publicSnap.data()).not.toHaveProperty('batches');
+    expect(publicSnap.data()).not.toHaveProperty('stockAvailable');
+    await assertSucceeds(getDocs(query(
+      collection(anonDb, 'restaurants/rest_a/beverageMenu'),
+      where('isPublished', '==', true),
+      orderBy('sortOrder', 'asc'),
+      limit(200)
+    )));
+    const ownerADb = ownerContext('owner_a', 'rest_a').firestore();
+    await assertSucceeds(getDoc(doc(ownerADb, 'restaurants/rest_a/beverages/bev_water')));
+    const ownerBDb = ownerContext('owner_b', 'rest_b').firestore();
+    await assertFails(getDoc(doc(ownerBDb, 'restaurants/rest_a/beverages/bev_water')));
   });
 
   it('blocks direct reads and unfiltered list queries to hidden categories and unpublished menu items', async () => {

@@ -2,11 +2,11 @@ import { getToken } from 'firebase/app-check';
 import { ensureAppCheckInitialized } from './app';
 import {
   collection, deleteDoc, doc, getDoc, getDocs, orderBy, query,
-  serverTimestamp, setDoc, updateDoc, where,
+  serverTimestamp, setDoc, updateDoc, where, runTransaction, writeBatch,
 } from 'firebase/firestore';
 import { getFirebaseServices } from './app';
 import { tenantPaths } from './paths';
-import type { DiningTable, MenuCategory, MenuItem, Order, RestaurantProfile, SupportTicket } from './types';
+import type { BeverageItem, DiningTable, MenuCategory, MenuItem, Order, RestaurantProfile, SupportTicket } from './types';
 
 function dbForOwner() {
   const services = getFirebaseServices();
@@ -18,6 +18,7 @@ export interface OwnerWorkspace {
   restaurant: RestaurantProfile;
   categories: MenuCategory[];
   items: MenuItem[];
+  beverages: BeverageItem[];
   tables: DiningTable[];
   orders: Order[];
   tickets: SupportTicket[];
@@ -28,9 +29,10 @@ export async function loadOwnerWorkspace(restaurantId: string): Promise<OwnerWor
   const root = tenantPaths.restaurantDoc(restaurantId);
   const restaurantSnap = await getDoc(doc(db, root));
   if (!restaurantSnap.exists()) throw new Error('Your restaurant workspace is not available.');
-  const [categories, items, tables, orders, tickets] = await Promise.all([
+  const [categories, items, beverages, tables, orders, tickets] = await Promise.all([
     getDocs(query(collection(db, tenantPaths.categoriesCollection(restaurantId)), orderBy('sortOrder', 'asc'))),
     getDocs(query(collection(db, tenantPaths.menuItemsCollection(restaurantId)), orderBy('sortOrder', 'asc'))),
+    getDocs(query(collection(db, tenantPaths.beveragesCollection(restaurantId)), orderBy('sortOrder', 'asc'))),
     getDocs(query(collection(db, tenantPaths.tablesCollection(restaurantId)), orderBy('tableNumber', 'asc'))),
     getDocs(query(collection(db, tenantPaths.ordersCollection(restaurantId)), orderBy('createdAt', 'desc'))),
     getDocs(query(collection(db, 'supportTickets'), where('restaurantId', '==', restaurantId), orderBy('createdAt', 'desc'))),
@@ -39,6 +41,7 @@ export async function loadOwnerWorkspace(restaurantId: string): Promise<OwnerWor
     restaurant: { id: restaurantSnap.id, ...restaurantSnap.data() } as RestaurantProfile,
     categories: categories.docs.map(d => ({ id: d.id, ...d.data() } as MenuCategory)),
     items: items.docs.map(d => ({ id: d.id, ...d.data() } as MenuItem)),
+    beverages: beverages.docs.map(d => ({ id: d.id, ...d.data() } as BeverageItem)),
     tables: tables.docs.map(d => ({ id: d.id, ...d.data() } as DiningTable)),
     orders: orders.docs.map(d => ({ id: d.id, ...d.data() } as Order)),
     tickets: tickets.docs.map(d => ({ id: d.id, ...d.data() } as SupportTicket)),
@@ -79,6 +82,69 @@ export async function deleteOwnerMenuItem(restaurantId: string, itemId: string):
   await deleteDoc(doc(dbForOwner(), tenantPaths.menuItemDoc(restaurantId, itemId)));
 }
 
+export async function saveOwnerBeverage(restaurantId: string, input: { id?: string; name: string; description: string; price: number; imageUrl: string; isPublished: boolean; sortOrder: number; currency: string }): Promise<void> {
+  const db = dbForOwner();
+  const ref = input.id ? doc(db, tenantPaths.beverageDoc(restaurantId, input.id)) : doc(collection(db, tenantPaths.beveragesCollection(restaurantId)));
+  const publicRef = doc(db, tenantPaths.beverageMenuDoc(restaurantId, ref.id));
+  const buildPayload = (stockAvailable:number, batches:unknown[]) => {
+    const timestamp = serverTimestamp();
+    const payload = {
+      id: ref.id, restaurantId, name: input.name.trim(), description: input.description.trim(),
+      priceMinor: Math.round(input.price * 100), currency: input.currency,
+      imageUrl: input.imageUrl.trim() || null, isPublished: input.isPublished,
+      isAvailable: stockAvailable > 0, stockAvailable, batches,
+      sortOrder: input.sortOrder, updatedAt: timestamp,
+    };
+    const publicPayload = {
+      id: ref.id, restaurantId, name: payload.name, description: payload.description,
+      priceMinor: payload.priceMinor, currency: payload.currency, imageUrl: payload.imageUrl,
+      isPublished: payload.isPublished, isAvailable: payload.isAvailable,
+      sortOrder: payload.sortOrder, updatedAt: timestamp,
+    };
+    return { payload, publicPayload, timestamp };
+  };
+  if (input.id) {
+    await runTransaction(db, async transaction => {
+      const [snapshot, publicSnapshot] = await Promise.all([transaction.get(ref), transaction.get(publicRef)]);
+      if (!snapshot.exists()) throw new Error('Beverage not found.');
+      const previous = snapshot.data() as BeverageItem;
+      const stockAvailable = Number(previous.stockAvailable || 0);
+      const { payload, publicPayload, timestamp } = buildPayload(stockAvailable, Array.isArray(previous.batches) ? previous.batches : []);
+      transaction.update(ref, payload);
+      if (publicSnapshot.exists()) transaction.update(publicRef, { ...publicPayload, createdAt: publicSnapshot.data().createdAt ?? timestamp });
+      else transaction.set(publicRef, { ...publicPayload, createdAt: timestamp });
+    });
+  } else {
+    const { payload, publicPayload, timestamp } = buildPayload(0, []);
+    const batch = writeBatch(db);
+    batch.set(ref, { ...payload, createdAt: timestamp });
+    batch.set(publicRef, { ...publicPayload, createdAt: timestamp });
+    await batch.commit();
+  }
+}
+export async function receiveBeverageStock(restaurantId: string, beverageId: string, input: { quantity: number; purchaseRate: number }): Promise<void> {
+  if (!Number.isInteger(input.quantity) || input.quantity < 1 || input.quantity > 1000000) throw new Error('Enter a valid received quantity.');
+  if (!Number.isFinite(input.purchaseRate) || input.purchaseRate < 0 || input.purchaseRate > 1000000) throw new Error('Enter a valid purchase rate.');
+  const db = dbForOwner();
+  const ref = doc(db, tenantPaths.beverageDoc(restaurantId, beverageId));
+  const publicRef = doc(db, tenantPaths.beverageMenuDoc(restaurantId, beverageId));
+  await runTransaction(db, async transaction => {
+    const [snapshot, publicSnapshot] = await Promise.all([transaction.get(ref), transaction.get(publicRef)]);
+    if (!snapshot.exists() || !publicSnapshot.exists()) throw new Error('Beverage record not found. Please refresh and try again.');
+    const current = snapshot.data() as BeverageItem;
+    const batches = Array.isArray(current.batches) ? current.batches : [];
+    const nextBatch = {
+      batchId: doc(collection(db, tenantPaths.beveragesCollection(restaurantId))).id,
+      receivedAt: new Date().toISOString(),
+      receivedQuantity: input.quantity,
+      remainingQuantity: input.quantity,
+      unitCostMinor: Math.round(input.purchaseRate * 100),
+    };
+    const stockAvailable = Number(current.stockAvailable || 0) + input.quantity;
+    transaction.update(ref, { batches: [...batches, nextBatch], stockAvailable, isAvailable: true, updatedAt: serverTimestamp() });
+    transaction.update(publicRef, { isAvailable: true, updatedAt: serverTimestamp() });
+  });
+}
 export async function saveOwnerTable(restaurantId: string, restaurantSlug: string, input: { id?: string; tableNumber: string; label: string; seatCapacity: number; active: boolean }): Promise<void> {
   const db = dbForOwner();
   const slug = restaurantSlug.trim().toLowerCase();

@@ -473,6 +473,75 @@ service cloud.firestore {
           && (isSuperAdmin() || isActiveTenantOwner(restaurantId));
       }
 
+      // Public-safe beverage catalogue mirror. Never expose private FIFO batch costs.
+      match /beverageMenu/{beverageId} {
+        allow get: if isValidId(restaurantId) && isValidId(beverageId) && (
+          isSuperAdmin() || isActiveTenantOwner(restaurantId)
+          || (isPublishedRestaurant(restaurantId) && existing().isPublished == true)
+        );
+        allow list: if isValidId(restaurantId) && (
+          isSuperAdmin() || isActiveTenantOwner(restaurantId)
+          || (isPublishedRestaurant(restaurantId) && existing().isPublished == true)
+        );
+        allow create: if isValidId(restaurantId) && isValidId(beverageId)
+          && (isSuperAdmin() || isActiveTenantOwner(restaurantId))
+          && incoming().keys().hasAll(['id','restaurantId','name','description','priceMinor','currency','imageUrl','isPublished','isAvailable','sortOrder','createdAt','updatedAt'])
+          && incoming().keys().hasOnly(['id','restaurantId','name','description','priceMinor','currency','imageUrl','isPublished','isAvailable','sortOrder','createdAt','updatedAt'])
+          && incoming().id == beverageId && incoming().restaurantId == restaurantId
+          && isValidString(incoming().name,1,120) && isValidString(incoming().description,0,800)
+          && incoming().priceMinor is int && incoming().priceMinor >= 0 && incoming().priceMinor <= 100000000
+          && isValidCurrency(incoming().currency) && isValidOptionalUrl(incoming().imageUrl)
+          && incoming().isPublished is bool && incoming().isAvailable is bool
+          && incoming().sortOrder is int && incoming().sortOrder >= 0 && incoming().sortOrder <= 10000
+          && incoming().createdAt == request.time && incoming().updatedAt == request.time;
+        allow update: if isValidId(restaurantId) && isValidId(beverageId)
+          && (isSuperAdmin() || isActiveTenantOwner(restaurantId))
+          && incoming().id == existing().id && incoming().restaurantId == existing().restaurantId
+          && incoming().createdAt == existing().createdAt && incoming().updatedAt == request.time
+          && incoming().keys().hasOnly(['id','restaurantId','name','description','priceMinor','currency','imageUrl','isPublished','isAvailable','sortOrder','createdAt','updatedAt'])
+          && isValidString(incoming().name,1,120) && incoming().priceMinor is int
+          && incoming().priceMinor >= 0 && incoming().priceMinor <= 100000000
+          && incoming().isPublished is bool && incoming().isAvailable is bool
+          && isValidCurrency(incoming().currency) && isValidOptionalUrl(incoming().imageUrl);
+        allow delete: if isValidId(restaurantId) && isValidId(beverageId)
+          && (isSuperAdmin() || isActiveTenantOwner(restaurantId))
+          && existing().isAvailable == false;
+      }
+
+      // Tenant-scoped Common Beverages. Batch history is stored with the beverage document
+      // so stock receipts and FIFO deductions can be committed atomically by the Order API.
+      match /beverages/{beverageId} {
+        allow get: if isValidId(restaurantId) && isValidId(beverageId) && (
+          isSuperAdmin() || isActiveTenantOwner(restaurantId)
+        );
+        allow list: if isValidId(restaurantId) && (isSuperAdmin() || isActiveTenantOwner(restaurantId));
+        allow create: if isValidId(restaurantId) && isValidId(beverageId)
+          && (isSuperAdmin() || isActiveTenantOwner(restaurantId))
+          && incoming().keys().hasAll(['id','restaurantId','name','description','priceMinor','currency','imageUrl','isPublished','isAvailable','stockAvailable','batches','sortOrder','createdAt','updatedAt'])
+          && incoming().keys().hasOnly(['id','restaurantId','name','description','priceMinor','currency','imageUrl','isPublished','isAvailable','stockAvailable','batches','sortOrder','createdAt','updatedAt'])
+          && incoming().id == beverageId && incoming().restaurantId == restaurantId
+          && isValidString(incoming().name,1,120) && isValidString(incoming().description,0,800)
+          && incoming().priceMinor is int && incoming().priceMinor >= 0 && incoming().priceMinor <= 100000000
+          && isValidCurrency(incoming().currency) && isValidOptionalUrl(incoming().imageUrl)
+          && incoming().isPublished is bool && incoming().isAvailable is bool
+          && incoming().stockAvailable is int && incoming().stockAvailable >= 0
+          && incoming().batches is list && incoming().batches.size() <= 500
+          && incoming().sortOrder is int && incoming().sortOrder >= 0 && incoming().sortOrder <= 10000
+          && incoming().createdAt == request.time && incoming().updatedAt == request.time;
+        allow update: if isValidId(restaurantId) && isValidId(beverageId)
+          && (isSuperAdmin() || isActiveTenantOwner(restaurantId))
+          && incoming().id == existing().id && incoming().restaurantId == existing().restaurantId
+          && incoming().createdAt == existing().createdAt && incoming().updatedAt == request.time
+          && incoming().keys().hasOnly(['id','restaurantId','name','description','priceMinor','currency','imageUrl','isPublished','isAvailable','stockAvailable','batches','sortOrder','createdAt','updatedAt'])
+          && isValidString(incoming().name,1,120) && incoming().priceMinor is int
+          && incoming().priceMinor >= 0 && incoming().priceMinor <= 100000000
+          && incoming().stockAvailable is int && incoming().stockAvailable >= 0
+          && incoming().batches is list && incoming().batches.size() <= 500;
+        allow delete: if isValidId(restaurantId) && isValidId(beverageId)
+          && (isSuperAdmin() || isActiveTenantOwner(restaurantId))
+          && existing().stockAvailable == 0;
+      }
+
       // Dining Tables & QR Code Bindings
       match /tables/{tableId} {
         allow get: if isValidId(restaurantId) && isValidId(tableId) && (

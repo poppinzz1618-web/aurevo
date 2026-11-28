@@ -79,6 +79,7 @@ export interface MenuItem {
   id: string;
   restaurantId: string;
   categoryId: string;
+  itemType?: 'menu' | 'beverage';
   name: string;
   description: string;
   /** Stored in minor currency units (e.g. cents) to avoid floating-point drift */
@@ -98,6 +99,43 @@ export interface MenuItem {
   updatedAt: FirestoreTimestamp;
 }
 
+export interface BeverageStockBatch {
+  batchId: string;
+  receivedAt: string;
+  receivedQuantity: number;
+  remainingQuantity: number;
+  unitCostMinor: number;
+}
+export interface BeverageMenuItem {
+  id: string;
+  restaurantId: string;
+  name: string;
+  description: string;
+  priceMinor: number;
+  currency: string;
+  imageUrl: string | null;
+  isPublished: boolean;
+  isAvailable: boolean;
+  sortOrder: number;
+  createdAt: FirestoreTimestamp;
+  updatedAt: FirestoreTimestamp;
+}
+export interface BeverageItem {
+  id: string;
+  restaurantId: string;
+  name: string;
+  description: string;
+  priceMinor: number;
+  currency: string;
+  imageUrl: string | null;
+  isPublished: boolean;
+  isAvailable: boolean;
+  stockAvailable: number;
+  batches: BeverageStockBatch[];
+  sortOrder: number;
+  createdAt: FirestoreTimestamp;
+  updatedAt: FirestoreTimestamp;
+}
 export interface DiningTable {
   id: string;
   restaurantId: string;
@@ -110,11 +148,14 @@ export interface DiningTable {
 
 export interface OrderLineItem {
   menuItemId: string;
+  itemType?: 'menu' | 'beverage';
   categoryId?: string;
   name: string;
   unitPriceMinor: number;
   /** Purchase cost snapshot captured when the order is accepted. */
   unitCostMinor?: number | null;
+  costTotalMinor?: number;
+  costAllocations?: Array<{ batchId: string; quantity: number; unitCostMinor: number }>;
   quantity: number;
   notes?: string;
 }
@@ -157,6 +198,7 @@ export interface Order {
 
 export interface OrderRequestLineItem {
   menuItemId: string;
+  itemType?: 'menu' | 'beverage';
   quantity: number;
   notes?: string;
 }

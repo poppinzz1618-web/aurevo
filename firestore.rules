@@ -197,7 +197,7 @@ service cloud.firestore {
     function isValidMenuItemData(data, restaurantId, itemId) {
       return data.keys().hasAll([
           'id', 'restaurantId', 'categoryId', 'name', 'description',
-          'priceMinor', 'currency', 'imageUrl', 'isAvailable', 'isPublished',
+          'priceMinor', 'purchaseCostMinor', 'currency', 'imageUrl', 'isAvailable', 'isPublished',
           'categoryVisible', 'dietaryTags', 'sortOrder', 'createdAt', 'updatedAt'
         ])
         && data.keys().hasOnly([
@@ -213,6 +213,7 @@ service cloud.firestore {
         && isValidString(data.name, 1, 120)
         && isValidString(data.description, 0, 800)
         && data.priceMinor is int && data.priceMinor >= 0 && data.priceMinor <= 100000000
+        && (!('purchaseCostMinor' in data) || data.purchaseCostMinor == null || (data.purchaseCostMinor is int && data.purchaseCostMinor >= 0 && data.purchaseCostMinor <= 100000000))
         && isValidCurrency(data.currency)
         && isValidOptionalUrl(data.imageUrl)
         && data.isAvailable is bool
@@ -460,7 +461,7 @@ service cloud.firestore {
           && (isSuperAdmin() || isActiveTenantOwner(restaurantId))
           && isValidMenuItemData(incoming(), restaurantId, itemId)
           && incoming().diff(existing()).affectedKeys().hasOnly([
-            'categoryId', 'name', 'description', 'priceMinor', 'currency',
+            'categoryId', 'name', 'description', 'priceMinor', 'purchaseCostMinor', 'currency',
             'imageUrl', 'isAvailable', 'isPublished', 'categoryVisible',
             'dietaryTags', 'sortOrder', 'updatedAt'
           ])

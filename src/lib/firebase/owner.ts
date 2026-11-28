@@ -102,7 +102,7 @@ export async function saveOwnerBeverage(restaurantId: string, input: { id?: stri
     id: ref.id, restaurantId, name: payload.name, description: payload.description,
     priceMinor: payload.priceMinor, currency: payload.currency, imageUrl: payload.imageUrl,
     isPublished: payload.isPublished, isAvailable: payload.isAvailable,
-    stockAvailable: payload.stockAvailable, sortOrder: payload.sortOrder,
+    sortOrder: payload.sortOrder,
     updatedAt: timestamp,
   };
   const batch = writeBatch(db);
@@ -135,7 +135,7 @@ export async function receiveBeverageStock(restaurantId: string, beverageId: str
     };
     const stockAvailable = Number(current.stockAvailable || 0) + input.quantity;
     transaction.update(ref, { batches: [...batches, nextBatch], stockAvailable, isAvailable: true, updatedAt: serverTimestamp() });
-    transaction.update(publicRef, { stockAvailable, isAvailable: true, updatedAt: serverTimestamp() });
+    transaction.update(publicRef, { isAvailable: true, updatedAt: serverTimestamp() });
   });
 }
 export async function saveOwnerTable(restaurantId: string, restaurantSlug: string, input: { id?: string; tableNumber: string; label: string; seatCapacity: number; active: boolean }): Promise<void> {

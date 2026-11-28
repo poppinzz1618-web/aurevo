@@ -197,12 +197,12 @@ service cloud.firestore {
     function isValidMenuItemData(data, restaurantId, itemId) {
       return data.keys().hasAll([
           'id', 'restaurantId', 'categoryId', 'name', 'description',
-          'priceMinor', 'purchaseCostMinor', 'currency', 'imageUrl', 'isAvailable', 'isPublished',
+          'priceMinor', 'currency', 'imageUrl', 'isAvailable', 'isPublished',
           'categoryVisible', 'dietaryTags', 'sortOrder', 'createdAt', 'updatedAt'
         ])
         && data.keys().hasOnly([
           'id', 'restaurantId', 'categoryId', 'name', 'description',
-          'priceMinor', 'currency', 'imageUrl', 'isAvailable', 'isPublished',
+          'priceMinor', 'purchaseCostMinor', 'currency', 'imageUrl', 'isAvailable', 'isPublished',
           'categoryVisible', 'dietaryTags', 'sortOrder', 'createdAt', 'updatedAt'
         ])
         && data.id == itemId

@@ -482,7 +482,7 @@ service cloud.firestore {
         allow create: if isValidId(restaurantId) && isValidId(beverageId)
           && (isSuperAdmin() || isActiveTenantOwner(restaurantId))
           && incoming().keys().hasAll(['id','restaurantId','name','description','priceMinor','currency','imageUrl','isPublished','isAvailable','sortOrder','createdAt','updatedAt'])
-          && incoming().keys().hasOnly(['id','restaurantId','name','description','priceMinor','currency','imageUrl','isPublished','isAvailable','stockAvailable','sortOrder','createdAt','updatedAt'])
+          && incoming().keys().hasOnly(['id','restaurantId','name','description','priceMinor','currency','imageUrl','isPublished','isAvailable','sortOrder','createdAt','updatedAt'])
           && incoming().id == beverageId && incoming().restaurantId == restaurantId
           && isValidString(incoming().name,1,120) && isValidString(incoming().description,0,800)
           && incoming().priceMinor is int && incoming().priceMinor >= 0 && incoming().priceMinor <= 100000000
@@ -494,7 +494,7 @@ service cloud.firestore {
           && (isSuperAdmin() || isActiveTenantOwner(restaurantId))
           && incoming().id == existing().id && incoming().restaurantId == existing().restaurantId
           && incoming().createdAt == existing().createdAt && incoming().updatedAt == request.time
-          && incoming().keys().hasOnly(['id','restaurantId','name','description','priceMinor','currency','imageUrl','isPublished','isAvailable','stockAvailable','sortOrder','createdAt','updatedAt'])
+          && incoming().keys().hasOnly(['id','restaurantId','name','description','priceMinor','currency','imageUrl','isPublished','isAvailable','sortOrder','createdAt','updatedAt'])
           && isValidString(incoming().name,1,120) && incoming().priceMinor is int
           && incoming().priceMinor >= 0 && incoming().priceMinor <= 100000000
           && incoming().isPublished is bool && incoming().isAvailable is bool

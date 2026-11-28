@@ -158,7 +158,7 @@ async function seedBaselineData() {
       priceMinor: 2000, currency: 'USD', imageUrl: null, isPublished: true, isAvailable: true,
       stockAvailable: 90,
       batches: [{ batchId: 'batch_1', receivedAt: '2026-01-01T00:00:00.000Z', receivedQuantity: 100, remainingQuantity: 90, unitCostMinor: 1000 }],
-      sortOrder: 1, createdAt: now, updatedAt: now,
+      stockAdjustments: [], sortOrder: 1, createdAt: now, updatedAt: now,
     });
     await setDoc(doc(db, 'restaurants/rest_a/beverageMenu/bev_water'), {
       id: 'bev_water', restaurantId: 'rest_a', name: 'Mineral Water', description: '',

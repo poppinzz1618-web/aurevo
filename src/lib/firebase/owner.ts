@@ -86,13 +86,13 @@ export async function saveOwnerBeverage(restaurantId: string, input: { id?: stri
   const db = dbForOwner();
   const ref = input.id ? doc(db, tenantPaths.beverageDoc(restaurantId, input.id)) : doc(collection(db, tenantPaths.beveragesCollection(restaurantId)));
   const publicRef = doc(db, tenantPaths.beverageMenuDoc(restaurantId, ref.id));
-  const buildPayload = (stockAvailable:number, batches:unknown[]) => {
+  const buildPayload = (stockAvailable:number, batches:unknown[], stockAdjustments:unknown[] = []) => {
     const timestamp = serverTimestamp();
     const payload = {
       id: ref.id, restaurantId, name: input.name.trim(), description: input.description.trim(),
       priceMinor: Math.round(input.price * 100), currency: input.currency,
       imageUrl: input.imageUrl.trim() || null, isPublished: input.isPublished,
-      isAvailable: stockAvailable > 0, stockAvailable, batches,
+      isAvailable: stockAvailable > 0, stockAvailable, batches, stockAdjustments,
       sortOrder: input.sortOrder, updatedAt: timestamp,
     };
     const publicPayload = {
@@ -109,7 +109,7 @@ export async function saveOwnerBeverage(restaurantId: string, input: { id?: stri
       if (!snapshot.exists()) throw new Error('Beverage not found.');
       const previous = snapshot.data() as BeverageItem;
       const stockAvailable = Number(previous.stockAvailable || 0);
-      const { payload, publicPayload, timestamp } = buildPayload(stockAvailable, Array.isArray(previous.batches) ? previous.batches : []);
+      const { payload, publicPayload, timestamp } = buildPayload(stockAvailable, Array.isArray(previous.batches) ? previous.batches : [], Array.isArray(previous.stockAdjustments) ? previous.stockAdjustments : []);
       transaction.update(ref, payload);
       if (publicSnapshot.exists()) transaction.update(publicRef, { ...publicPayload, createdAt: publicSnapshot.data().createdAt ?? timestamp });
       else transaction.set(publicRef, { ...publicPayload, createdAt: timestamp });
@@ -121,6 +121,50 @@ export async function saveOwnerBeverage(restaurantId: string, input: { id?: stri
     batch.set(publicRef, { ...publicPayload, createdAt: timestamp });
     await batch.commit();
   }
+}
+export async function adjustBeverageStock(restaurantId: string, beverageId: string, input: { direction: 'increase' | 'decrease'; quantity: number; reason: string; purchaseRate?: number }): Promise<void> {
+  if (!Number.isInteger(input.quantity) || input.quantity < 1 || input.quantity > 1000000) throw new Error('Enter a valid adjustment quantity.');
+  const reason = input.reason.trim();
+  if (reason.length < 3 || reason.length > 240) throw new Error('Enter an adjustment reason (3–240 characters).');
+  if (input.direction === 'increase' && (!Number.isFinite(input.purchaseRate) || Number(input.purchaseRate) < 0 || Number(input.purchaseRate) > 1000000)) throw new Error('Enter a valid purchase rate for the added stock.');
+  const db = dbForOwner();
+  const ref = doc(db, tenantPaths.beverageDoc(restaurantId, beverageId));
+  const publicRef = doc(db, tenantPaths.beverageMenuDoc(restaurantId, beverageId));
+  await runTransaction(db, async transaction => {
+    const [snapshot, publicSnapshot] = await Promise.all([transaction.get(ref), transaction.get(publicRef)]);
+    if (!snapshot.exists() || !publicSnapshot.exists()) throw new Error('Beverage record not found. Please refresh and try again.');
+    const current = snapshot.data() as BeverageItem;
+    const batches = [...(Array.isArray(current.batches) ? current.batches : [])].sort((a,b) => a.receivedAt.localeCompare(b.receivedAt));
+    const stockAvailable = Number(current.stockAvailable || 0);
+    const adjustmentId = doc(collection(db, tenantPaths.beveragesCollection(restaurantId))).id;
+    const adjustedAt = new Date().toISOString();
+    let nextBatches = batches;
+    let nextStock = stockAvailable;
+    const costAllocations: Array<{batchId:string;quantity:number;unitCostMinor:number}> = [];
+    let purchaseRateMinor: number | null = null;
+    if (input.direction === 'increase') {
+      purchaseRateMinor = Math.round(Number(input.purchaseRate) * 100);
+      if (batches.length >= 500) throw new Error('FIFO batch limit reached. Please contact support before adding more stock.');
+      nextBatches = [...batches, { batchId: adjustmentId, receivedAt: adjustedAt, receivedQuantity: input.quantity, remainingQuantity: input.quantity, unitCostMinor: purchaseRateMinor }];
+      nextStock += input.quantity;
+    } else {
+      if (input.quantity > stockAvailable) throw new Error('Only ' + stockAvailable + ' units are available to adjust.');
+      let remaining = input.quantity;
+      nextBatches = batches.map(batch => {
+        if (remaining <= 0 || batch.remainingQuantity <= 0) return batch;
+        const consumed = Math.min(remaining, batch.remainingQuantity);
+        remaining -= consumed;
+        costAllocations.push({ batchId: batch.batchId, quantity: consumed, unitCostMinor: batch.unitCostMinor });
+        return { ...batch, remainingQuantity: batch.remainingQuantity - consumed };
+      });
+      if (remaining !== 0) throw new Error('FIFO batches do not match the current stock balance. Refresh and try again.');
+      nextStock -= input.quantity;
+    }
+    const adjustment = { adjustmentId, adjustedAt, direction: input.direction, quantity: input.quantity, reason, purchaseRateMinor, costAllocations };
+    const previousHistory = (current as BeverageItem & {stockAdjustments?: typeof adjustment[]}).stockAdjustments || [];
+    transaction.update(ref, { batches: nextBatches, stockAvailable: nextStock, stockAdjustments: [...previousHistory.slice(-199), adjustment], isAvailable: nextStock > 0, updatedAt: serverTimestamp() });
+    transaction.update(publicRef, { isAvailable: nextStock > 0, updatedAt: serverTimestamp() });
+  });
 }
 export async function receiveBeverageStock(restaurantId: string, beverageId: string, input: { quantity: number; purchaseRate: number }): Promise<void> {
   if (!Number.isInteger(input.quantity) || input.quantity < 1 || input.quantity > 1000000) throw new Error('Enter a valid received quantity.');
@@ -141,7 +185,7 @@ export async function receiveBeverageStock(restaurantId: string, beverageId: str
       unitCostMinor: Math.round(input.purchaseRate * 100),
     };
     const stockAvailable = Number(current.stockAvailable || 0) + input.quantity;
-    transaction.update(ref, { batches: [...batches, nextBatch], stockAvailable, isAvailable: true, updatedAt: serverTimestamp() });
+    transaction.update(ref, { batches: [...batches, nextBatch], stockAvailable, stockAdjustments: Array.isArray(current.stockAdjustments) ? current.stockAdjustments : [], isAvailable: true, updatedAt: serverTimestamp() });
     transaction.update(publicRef, { isAvailable: true, updatedAt: serverTimestamp() });
   });
 }

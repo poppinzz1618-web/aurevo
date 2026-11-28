@@ -132,6 +132,7 @@ export interface BeverageItem {
   isAvailable: boolean;
   stockAvailable: number;
   batches: BeverageStockBatch[];
+  stockAdjustments?: Array<{ adjustmentId: string; adjustedAt: string; direction: 'increase' | 'decrease'; quantity: number; reason: string; purchaseRateMinor: number | null; costAllocations: Array<{ batchId: string; quantity: number; unitCostMinor: number }> }>;
   sortOrder: number;
   createdAt: FirestoreTimestamp;
   updatedAt: FirestoreTimestamp;

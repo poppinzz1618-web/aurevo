@@ -86,13 +86,13 @@ export async function saveOwnerBeverage(restaurantId: string, input: { id?: stri
   const db = dbForOwner();
   const ref = input.id ? doc(db, tenantPaths.beverageDoc(restaurantId, input.id)) : doc(collection(db, tenantPaths.beveragesCollection(restaurantId)));
   const publicRef = doc(db, tenantPaths.beverageMenuDoc(restaurantId, ref.id));
-  const buildPayload = (stockAvailable:number, batches:unknown[]) => {
+  const buildPayload = (stockAvailable:number, batches:unknown[], stockAdjustments:unknown[] = []) => {
     const timestamp = serverTimestamp();
     const payload = {
       id: ref.id, restaurantId, name: input.name.trim(), description: input.description.trim(),
       priceMinor: Math.round(input.price * 100), currency: input.currency,
       imageUrl: input.imageUrl.trim() || null, isPublished: input.isPublished,
-      isAvailable: stockAvailable > 0, stockAvailable, batches,
+      isAvailable: stockAvailable > 0, stockAvailable, batches, stockAdjustments,
       sortOrder: input.sortOrder, updatedAt: timestamp,
     };
     const publicPayload = {
@@ -109,7 +109,7 @@ export async function saveOwnerBeverage(restaurantId: string, input: { id?: stri
       if (!snapshot.exists()) throw new Error('Beverage not found.');
       const previous = snapshot.data() as BeverageItem;
       const stockAvailable = Number(previous.stockAvailable || 0);
-      const { payload, publicPayload, timestamp } = buildPayload(stockAvailable, Array.isArray(previous.batches) ? previous.batches : []);
+      const { payload, publicPayload, timestamp } = buildPayload(stockAvailable, Array.isArray(previous.batches) ? previous.batches : [], Array.isArray(previous.stockAdjustments) ? previous.stockAdjustments : []);
       transaction.update(ref, payload);
       if (publicSnapshot.exists()) transaction.update(publicRef, { ...publicPayload, createdAt: publicSnapshot.data().createdAt ?? timestamp });
       else transaction.set(publicRef, { ...publicPayload, createdAt: timestamp });
@@ -185,7 +185,7 @@ export async function receiveBeverageStock(restaurantId: string, beverageId: str
       unitCostMinor: Math.round(input.purchaseRate * 100),
     };
     const stockAvailable = Number(current.stockAvailable || 0) + input.quantity;
-    transaction.update(ref, { batches: [...batches, nextBatch], stockAvailable, isAvailable: true, updatedAt: serverTimestamp() });
+    transaction.update(ref, { batches: [...batches, nextBatch], stockAvailable, stockAdjustments: Array.isArray(current.stockAdjustments) ? current.stockAdjustments : [], isAvailable: true, updatedAt: serverTimestamp() });
     transaction.update(publicRef, { isAvailable: true, updatedAt: serverTimestamp() });
   });
 }

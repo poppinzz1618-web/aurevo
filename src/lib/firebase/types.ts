@@ -116,7 +116,6 @@ export interface BeverageMenuItem {
   imageUrl: string | null;
   isPublished: boolean;
   isAvailable: boolean;
-  stockAvailable: number;
   sortOrder: number;
   createdAt: FirestoreTimestamp;
   updatedAt: FirestoreTimestamp;

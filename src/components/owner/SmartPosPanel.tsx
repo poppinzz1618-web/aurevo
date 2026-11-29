@@ -12,14 +12,31 @@ const dateLabel = (value: unknown) => {
 
 type PosBill = OwnerPosWorkspace['bills'][number];
 
+function escapePrintText(value: unknown): string {
+  return String(value ?? '').replace(/[&<>"']/g, character => ({
+    '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;',
+  })[character] ?? character);
+}
+
 function printableBill(bill: PosBill, restaurantName: string) {
-  const rows = (bill.lineItems ?? []).map(line => `<tr><td>${String(line.name ?? '')}</td><td>${Number(line.quantity ?? 0)}</td><td>${money(Number(line.unitPriceMinor ?? 0), bill.currency)}</td><td>${money(Number(line.amountMinor ?? Number(line.unitPriceMinor ?? 0) * Number(line.quantity ?? 0)), bill.currency)}</td></tr>`).join('');
-  const html = `<!doctype html><html><head><meta charset="utf-8"><title>${bill.billNumber}</title><style>body{font:14px Arial,sans-serif;color:#111;padding:18px;max-width:760px;margin:auto}h1{text-align:center;font-size:22px}p{text-align:center;margin:4px}table{width:100%;border-collapse:collapse;margin-top:22px}th,td{padding:9px 5px;border-bottom:1px solid #ddd;text-align:left}th:last-child,td:last-child{text-align:right}.total{font-size:19px;font-weight:bold;text-align:right;margin-top:20px}.meta{margin-top:18px;font-size:12px}</style></head><body><h1>${restaurantName}</h1><p>FINAL TABLE BILL</p><p>${bill.billNumber}</p><div class="meta">Table: ${bill.tableNumber} · Generated: ${dateLabel(bill.createdAt)}</div><table><thead><tr><th>Item</th><th>Qty</th><th>Rate</th><th>Amount</th></tr></thead><tbody>${rows}</tbody></table><div class="meta">Subtotal: ${money(Number(bill.subtotalMinor ?? 0), bill.currency)}<br>Discount: ${money(Number(bill.discountMinor ?? 0), bill.currency)}<br>Service charge: ${money(Number(bill.serviceChargeMinor ?? 0), bill.currency)}<br>Tax: ${money(Number(bill.taxMinor ?? 0), bill.currency)}<br>Round off: ${money(Number(bill.roundOffMinor ?? 0), bill.currency)}</div><div class="total">TOTAL: ${money(bill.totalMinor, bill.currency)}</div><p class="meta">Thank you. Payment is handled at the restaurant counter.</p><script>window.onload=()=>window.print()<\/script></body></html>`;
-  const popup = window.open('', '_blank', 'width=800,height=900');
+  const rows = (bill.lineItems ?? []).map(line => \`<tr><td class="item">\${escapePrintText(line.name)}</td><td class="qty">\${Number(line.quantity ?? 0)}</td><td class="rate">\${money(Number(line.unitPriceMinor ?? 0), bill.currency)}</td><td class="amount">\${money(Number(line.amountMinor ?? Number(line.unitPriceMinor ?? 0) * Number(line.quantity ?? 0)), bill.currency)}</td></tr>\`).join('');
+  const html = \`<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>\${escapePrintText(bill.billNumber)}</title><style>
+    *{box-sizing:border-box}html,body{width:80mm;margin:0;padding:0;background:#fff;color:#000}
+    body{font:11px/1.35 Arial,sans-serif;padding:4mm 3mm}
+    h1{text-align:center;font-size:16px;line-height:1.2;margin:0 0 5px;overflow-wrap:anywhere}
+    p{text-align:center;margin:3px 0}.subtitle{font-size:11px;font-weight:bold;letter-spacing:.5px}
+    .meta{font-size:10px;margin:7px 0}.rule{border:0;border-top:1px dashed #333;margin:7px 0}
+    table{width:100%;border-collapse:collapse;table-layout:fixed;margin:7px 0}
+    th,td{padding:4px 1px;border-bottom:1px dashed #bbb;text-align:left;vertical-align:top;overflow-wrap:anywhere}
+    th{font-size:9px}th.item,td.item{width:43%}th.qty,td.qty{width:10%;text-align:center}th.rate,td.rate{width:21%;text-align:right}th.amount,td.amount{width:26%;text-align:right}
+    .totals{font-size:10px;margin-top:8px}.total{font-size:15px;font-weight:bold;text-align:right;margin-top:8px}
+    .thanks{text-align:center;font-size:10px;margin-top:12px}
+    @media print{@page{size:80mm auto;margin:0}html,body{width:80mm!important;margin:0!important;padding:0!important}body{padding:4mm 3mm!important}}
+  </style></head><body><h1>\${escapePrintText(restaurantName)}</h1><p class="subtitle">FINAL TABLE BILL</p><p>\${escapePrintText(bill.billNumber)}</p><hr class="rule"><div class="meta">Table: <b>\${escapePrintText(bill.tableNumber)}</b><br>Generated: \${escapePrintText(dateLabel(bill.createdAt))}</div><hr class="rule"><table><thead><tr><th class="item">Item</th><th class="qty">Qty</th><th class="rate">Rate</th><th class="amount">Amount</th></tr></thead><tbody>\${rows}</tbody></table><hr class="rule"><div class="totals">Subtotal: \${money(Number(bill.subtotalMinor ?? 0), bill.currency)}<br>Discount: \${money(Number(bill.discountMinor ?? 0), bill.currency)}<br>Service charge: \${money(Number(bill.serviceChargeMinor ?? 0), bill.currency)}<br>Tax: \${money(Number(bill.taxMinor ?? 0), bill.currency)}<br>Round off: \${money(Number(bill.roundOffMinor ?? 0), bill.currency)}</div><div class="total">TOTAL: \${money(bill.totalMinor, bill.currency)}</div><hr class="rule"><p class="thanks">Thank you. Please pay at the counter.</p><script>window.onload=()=>window.print()<\\/script></body></html>\`;
+  const popup = window.open('', '_blank', 'width=420,height=800');
   if (!popup) throw new Error('Allow pop-ups for AUREVO to print the bill.');
   popup.document.open(); popup.document.write(html); popup.document.close();
 }
-
 export function SmartPosPanel({ restaurantId, restaurantName }: { restaurantId: string; restaurantName: string }) {
   const [workspace, setWorkspace] = useState<OwnerPosWorkspace | null>(null);
   const [loading, setLoading] = useState(true);

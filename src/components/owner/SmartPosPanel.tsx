@@ -10,6 +10,13 @@ const dateLabel = (value: unknown) => {
   return date && !Number.isNaN(date.getTime()) ? date.toLocaleString('en-IN') : '—';
 };
 
+type PrinterConnection = 'system' | 'usb' | 'bluetooth' | 'lan' | 'wifi';
+type PrinterProfile = { name: string; connection: PrinterConnection; address: string };
+type PrinterProfiles = { kitchen: PrinterProfile; bill: PrinterProfile };
+const defaultPrinterProfiles: PrinterProfiles = {
+  kitchen: { name: 'Kitchen KOT Printer', connection: 'system', address: '' },
+  bill: { name: 'Cashier Bill Printer', connection: 'system', address: '' },
+};
 type PosBill = OwnerPosWorkspace['bills'][number];
 
 function escapePrintText(value: unknown): string {
@@ -47,6 +54,17 @@ export function SmartPosPanel({ restaurantId, restaurantName }: { restaurantId: 
   const [discountValue, setDiscountValue] = useState('0');
   const [discountReason, setDiscountReason] = useState('');
   const [billToPrint, setBillToPrint] = useState<PosBill | null>(null);
+  const [printerProfiles, setPrinterProfiles] = useState<PrinterProfiles>(() => {
+    try {
+      const saved = localStorage.getItem('aurevo-printers-' + restaurantId);
+      if (!saved) return defaultPrinterProfiles;
+      const parsed = JSON.parse(saved) as Partial<PrinterProfiles>;
+      return {
+        kitchen: { ...defaultPrinterProfiles.kitchen, ...(parsed.kitchen ?? {}) },
+        bill: { ...defaultPrinterProfiles.bill, ...(parsed.bill ?? {}) },
+      };
+    } catch { return defaultPrinterProfiles; }
+  });
 
   const refresh = useCallback(async () => {
     setLoading(true); setError('');
@@ -55,6 +73,10 @@ export function SmartPosPanel({ restaurantId, restaurantName }: { restaurantId: 
     finally { setLoading(false); }
   }, [restaurantId]);
   useEffect(() => { void refresh(); }, [refresh]);
+  useEffect(() => {
+    try { localStorage.setItem('aurevo-printers-' + restaurantId, JSON.stringify(printerProfiles)); }
+    catch { setError('Printer preferences could not be saved on this device.'); }
+  }, [printerProfiles, restaurantId]);
   useEffect(() => { const timer = window.setInterval(() => { void refresh(); }, 10000); return () => window.clearInterval(timer); }, [refresh]);
 
   const sessionsByTable = useMemo(() => {
@@ -70,6 +92,19 @@ export function SmartPosPanel({ restaurantId, restaurantName }: { restaurantId: 
     try { await action(); await refresh(); setNotice(success); }
     catch (e) { setError(e instanceof Error ? e.message : 'Smart POS action failed.'); }
     finally { setBusy(false); }
+  }
+
+  function updatePrinter(kind: 'kitchen' | 'bill', patch: Partial<PrinterProfile>) {
+    setPrinterProfiles(current => ({ ...current, [kind]: { ...current[kind], ...patch } }));
+  }
+
+  function testPrinter(kind: 'kitchen' | 'bill') {
+    const profile = printerProfiles[kind];
+    const popup = window.open('', '_blank', 'width=420,height=650');
+    if (!popup) { setError('Allow pop-ups for AUREVO to run a printer test.'); return; }
+    const heading = kind === 'kitchen' ? 'KITCHEN KOT TEST' : 'FINAL BILL PRINTER TEST';
+    const html = '<!doctype html><html><head><meta charset="utf-8"><title>' + heading + '</title><style>@page{size:80mm auto;margin:0}body{width:74mm;margin:0;padding:4mm 3mm;font:12px Arial,sans-serif;color:#000}h2{text-align:center;font-size:16px}.line{border-top:1px dashed #000;margin:12px 0}</style></head><body><h2>' + heading + '</h2><div class="line"></div><p>Restaurant: ' + escapePrintText(restaurantName) + '</p><p>Profile: ' + escapePrintText(profile.name) + '</p><p>Connection: ' + escapePrintText(profile.connection.toUpperCase()) + '</p><p>Address: ' + escapePrintText(profile.address || 'Not configured') + '</p><div class="line"></div><p>80mm test page · AUREVO</p><script>window.onload=function(){window.print()}<\\/script></body></html>';
+    popup.document.open(); popup.document.write(html); popup.document.close();
   }
 
   async function openTable(tableId: string) {
@@ -118,6 +153,22 @@ export function SmartPosPanel({ restaurantId, restaurantName }: { restaurantId: 
       <p className="text-sm text-[#617488]">Print the consolidated bill using the device print dialog or connected Bluetooth/LAN receipt printer. After the printer finishes, confirm below. AUREVO releases the table only after this confirmation.</p>
       <div className="flex flex-wrap gap-2"><button className={button} onClick={() => { try { printableBill(billToPrint, restaurantName); } catch(e) { setError(e instanceof Error ? e.message : 'Unable to open print dialog.'); } }}>Print bill</button><button className="min-h-[42px] rounded-lg border px-4 py-2 text-sm font-semibold" disabled={busy} onClick={() => void confirmPrinted()}>Confirm successful print & release table</button></div>
     </div>}
+    <section className={panel+' space-y-4'}>
+      <div><h3 className="font-semibold text-[#071D35]">Separate printer profiles</h3><p className="mt-1 text-xs text-[#617488]">Kitchen KOT and cashier final bill have independent settings. Preferences are saved on this device for this restaurant.</p></div>
+      <div className="grid gap-4 md:grid-cols-2">
+        {(['kitchen','bill'] as const).map(kind => {
+          const profile = printerProfiles[kind];
+          return <div key={kind} className="rounded-lg border border-[#E2E8F0] p-3 space-y-3">
+            <div><h4 className="font-semibold">{kind === 'kitchen' ? 'Kitchen KOT printer' : 'Final bill printer'}</h4><p className="text-xs text-[#617488]">{kind === 'kitchen' ? 'Order preparation ticket' : '80mm consolidated customer bill'}</p></div>
+            <label className="block text-xs font-medium">Printer name<input className="mt-1 w-full rounded-lg border p-2 text-sm" value={profile.name} onChange={e=>updatePrinter(kind,{name:e.target.value})}/></label>
+            <label className="block text-xs font-medium">Connection type<select className="mt-1 w-full rounded-lg border p-2 text-sm" value={profile.connection} onChange={e=>updatePrinter(kind,{connection:e.target.value as PrinterConnection})}><option value="system">Device / browser print dialog</option><option value="usb">USB</option><option value="bluetooth">Bluetooth</option><option value="lan">LAN / Ethernet</option><option value="wifi">Wi-Fi</option></select></label>
+            <label className="block text-xs font-medium">Device address / model (optional)<input className="mt-1 w-full rounded-lg border p-2 text-sm" placeholder="e.g. printer model or LAN IP" value={profile.address} onChange={e=>updatePrinter(kind,{address:e.target.value})}/></label>
+            <button type="button" className="min-h-[40px] rounded-lg border border-[#007E6B] px-3 text-sm font-semibold text-[#007E6B]" onClick={()=>testPrinter(kind)}>Test print</button>
+          </div>;
+        })}
+      </div>
+      <p className="text-xs text-[#8A5A12]">Hardware note: Test print opens the device print dialog. USB/Bluetooth/LAN direct or silent printing and automatic KOT output require a compatible local print bridge or printer-specific integration; selecting a connection here does not mean hardware is connected. We will validate the actual printer model when available.</p>
+    </section>
     <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
       {(workspace?.tables ?? []).filter(t => t.active !== false).map(table => {
         const session = sessionsByTable.get(table.id);

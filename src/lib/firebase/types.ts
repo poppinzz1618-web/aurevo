@@ -54,6 +54,10 @@ export interface RestaurantProfile {
   address: string;
   phone: string;
   openingHours: string;
+  /** Optional legal billing identity fields; absent on older tenants until configured. */
+  legalName?: string;
+  gstin?: string;
+  fssaiLicenseNumber?: string;
   createdAt: FirestoreTimestamp;
   updatedAt: FirestoreTimestamp;
 }

@@ -155,7 +155,7 @@ service cloud.firestore {
         && data.keys().hasOnly([
           'id', 'slug', 'name', 'description', 'ownerUid', 'status',
           'menuPublished', 'currency', 'timezone', 'logoUrl', 'coverImageUrl',
-          'address', 'phone', 'openingHours', 'createdAt', 'updatedAt'
+          'address', 'phone', 'openingHours', 'legalName', 'gstin', 'fssaiLicenseNumber', 'createdAt', 'updatedAt'
         ])
         && data.id == restaurantId
         && isValidSlug(data.slug)
@@ -171,6 +171,9 @@ service cloud.firestore {
         && isValidString(data.address, 0, 300)
         && isValidString(data.phone, 0, 32)
         && isValidString(data.openingHours, 0, 200)
+        && (!('legalName' in data) || isValidString(data.legalName, 0, 160))
+        && (!('gstin' in data) || data.gstin == null || data.gstin == '' || (data.gstin is string && data.gstin.matches('^[0-9A-Z]{15}$')))
+        && (!('fssaiLicenseNumber' in data) || data.fssaiLicenseNumber == null || data.fssaiLicenseNumber == '' || (data.fssaiLicenseNumber is string && data.fssaiLicenseNumber.matches('^[0-9]{14}$')))
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
     }
@@ -380,14 +383,14 @@ service cloud.firestore {
             && incoming().diff(existing()).affectedKeys().hasOnly([
               'slug', 'name', 'description', 'ownerUid', 'status',
               'menuPublished', 'currency', 'timezone', 'logoUrl', 'coverImageUrl',
-              'address', 'phone', 'openingHours', 'updatedAt'
+              'address', 'phone', 'openingHours', 'legalName', 'gstin', 'fssaiLicenseNumber', 'updatedAt'
             ])
           )
           || (
             isActiveTenantOwner(restaurantId)
             && incoming().diff(existing()).affectedKeys().hasOnly([
               'name', 'description', 'logoUrl', 'coverImageUrl', 'currency',
-              'timezone', 'address', 'phone', 'openingHours', 'menuPublished', 'updatedAt'
+              'timezone', 'address', 'phone', 'openingHours', 'legalName', 'gstin', 'fssaiLicenseNumber', 'menuPublished', 'updatedAt'
             ])
             && incoming().status == existing().status
             && incoming().ownerUid == existing().ownerUid

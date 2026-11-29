@@ -44,6 +44,16 @@ function printableBill(bill: PosBill, restaurantName: string) {
   if (!popup) throw new Error('Allow pop-ups for AUREVO to print the bill.');
   popup.document.open(); popup.document.write(html); popup.document.close();
 }
+
+function printableKot(order: OwnerPosWorkspace['orders'][number], restaurantName: string) {
+  const rows = (order.items ?? []).map(line => '<tr><td>' + escapePrintText(line.name) + '</td><td class="qty">' + Number(line.quantity ?? 0) + '</td></tr>' +
+    (line.notes ? '<tr><td colspan="2" class="note">Note: ' + escapePrintText(line.notes) + '</td></tr>' : '')).join('');
+  const html = '<!doctype html><html><head><meta charset="utf-8"><title>KOT ' + escapePrintText(order.id) + '</title><style>@page{size:80mm auto;margin:0}body{width:74mm;margin:0;padding:4mm 3mm;font:12px Arial,sans-serif;color:#000}h2,p{text-align:center;margin:4px 0}.meta{font-size:11px}.rule{border-top:1px dashed #000;margin:10px 0}table{width:100%;border-collapse:collapse}td{padding:6px 2px;border-bottom:1px dashed #aaa;font-weight:bold}.qty{text-align:right;width:20%}.note{font-size:10px;font-weight:normal}</style></head><body><h2>KITCHEN ORDER</h2><p>' + escapePrintText(restaurantName) + '</p><div class="rule"></div><p class="meta"><b>TABLE ' + escapePrintText(order.tableNumber) + '</b></p><p class="meta">Order: ' + escapePrintText(order.id.slice(0,10)) + ' · Round ' + Number(order.roundNumber ?? 1) + '</p><p class="meta">' + escapePrintText(dateLabel(order.createdAt)) + '</p><div class="rule"></div><table>' + rows + '</table><div class="rule"></div><p>Customer notes: ' + escapePrintText(order.customerNotes || '—') + '</p><script>window.onload=function(){window.print()}<\\/script></body></html>';
+  const popup = window.open('', '_blank', 'width=420,height=700');
+  if (!popup) throw new Error('Allow pop-ups for AUREVO to print KOT.');
+  popup.document.open(); popup.document.write(html); popup.document.close();
+}
+
 export function SmartPosPanel({ restaurantId, restaurantName }: { restaurantId: string; restaurantName: string }) {
   const [workspace, setWorkspace] = useState<OwnerPosWorkspace | null>(null);
   const [loading, setLoading] = useState(true);
@@ -169,6 +179,15 @@ export function SmartPosPanel({ restaurantId, restaurantName }: { restaurantId: 
       </div>
       <p className="text-xs text-[#8A5A12]">Hardware note: Test print opens the device print dialog. USB/Bluetooth/LAN direct or silent printing and automatic KOT output require a compatible local print bridge or printer-specific integration; selecting a connection here does not mean hardware is connected. We will validate the actual printer model when available.</p>
     </section>
+
+    <section className={panel+' space-y-3'}>
+      <div><h3 className="font-semibold text-[#071D35]">Kitchen KOT queue</h3><p className="mt-1 text-xs text-[#617488]">New pending customer orders appear here automatically when the live POS refreshes. Print or reprint a kitchen ticket independently from the final bill.</p></div>
+      {(workspace?.orders ?? []).filter(o => ['pending','preparing'].includes(String(o.status))).sort((a,b)=>String(a.createdAt ?? '').localeCompare(String(b.createdAt ?? ''))).length === 0
+        ? <p className="rounded-lg bg-[#F5F8FA] p-3 text-sm text-[#617488]">No pending kitchen tickets.</p>
+        : <div className="space-y-2">{(workspace?.orders ?? []).filter(o => ['pending','preparing'].includes(String(o.status))).sort((a,b)=>String(a.createdAt ?? '').localeCompare(String(b.createdAt ?? ''))).map(order=><div key={order.id} className="flex flex-wrap items-center justify-between gap-3 rounded-lg border p-3"><div><p className="font-semibold">Table {String(order.tableNumber)} · Round {Number(order.roundNumber ?? 1)}</p><p className="text-xs text-[#617488]">{order.items.map(line=>line.quantity+'× '+line.name).join(', ') || 'No active items'}</p><p className="text-xs text-[#617488]">Order {order.id.slice(0,10)} · {String(order.status)}</p></div><button type="button" className="min-h-[40px] rounded-lg border border-[#007E6B] px-3 text-sm font-semibold text-[#007E6B]" onClick={()=>{try{printableKot(order,restaurantName)}catch(e){setError(e instanceof Error?e.message:'Unable to open KOT print dialog.')}}}>Print / reprint KOT</button></div>)}</div>}
+      <p className="text-xs text-[#8A5A12]">Automatic silent printing needs a compatible local print bridge/agent. Browser security blocks unattended popup printing; this queue is automatically refreshed and KOT can be printed from the dashboard until the bridge is connected.</p>
+    </section>
+
     <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
       {(workspace?.tables ?? []).filter(t => t.active !== false).map(table => {
         const session = sessionsByTable.get(table.id);

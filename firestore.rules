@@ -401,6 +401,35 @@ service cloud.firestore {
 
       allow delete: if isValidId(restaurantId) && isSuperAdmin();
 
+      // Optional tenant modules: data is retained when a module is disabled.
+      // Only the active tenant owner and Super Admin can inspect or configure flags.
+      match /featureSettings/{settingId} {
+        allow get: if isValidId(restaurantId) && settingId == 'current'
+          && (isSuperAdmin() || isActiveTenantOwner(restaurantId));
+        allow list: if isValidId(restaurantId)
+          && (isSuperAdmin() || isActiveTenantOwner(restaurantId));
+        allow create: if isValidId(restaurantId) && settingId == 'current'
+          && (isSuperAdmin() || isActiveTenantOwner(restaurantId))
+          && incoming().keys().hasAll(['restaurantId', 'enabledModules', 'updatedAt'])
+          && incoming().keys().hasOnly(['restaurantId', 'enabledModules', 'updatedAt'])
+          && incoming().restaurantId == restaurantId
+          && incoming().enabledModules is list
+          && incoming().enabledModules.size() <= 3
+          && incoming().enabledModules.hasOnly(['daily_snacks', 'packaged_inventory', 'expiry_batches'])
+          && incoming().updatedAt == request.time;
+        allow update: if isValidId(restaurantId) && settingId == 'current'
+          && (isSuperAdmin() || isActiveTenantOwner(restaurantId))
+          && incoming().keys().hasAll(['restaurantId', 'enabledModules', 'updatedAt'])
+          && incoming().keys().hasOnly(['restaurantId', 'enabledModules', 'updatedAt'])
+          && incoming().restaurantId == existing().restaurantId
+          && incoming().restaurantId == restaurantId
+          && incoming().enabledModules is list
+          && incoming().enabledModules.size() <= 3
+          && incoming().enabledModules.hasOnly(['daily_snacks', 'packaged_inventory', 'expiry_batches'])
+          && incoming().updatedAt == request.time;
+        allow delete: if isValidId(restaurantId) && settingId == 'current' && isSuperAdmin();
+      }
+
       // Menu Categories
       match /categories/{categoryId} {
         allow get: if isValidId(restaurantId) && isValidId(categoryId) && (

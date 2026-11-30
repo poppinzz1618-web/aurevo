@@ -16,6 +16,7 @@ function dbForOwner() {
 
 export interface OwnerWorkspace {
   restaurant: RestaurantProfile;
+  enabledModules: string[];
   categories: MenuCategory[];
   items: MenuItem[];
   beverages: BeverageItem[];
@@ -29,16 +30,18 @@ export async function loadOwnerWorkspace(restaurantId: string): Promise<OwnerWor
   const root = tenantPaths.restaurantDoc(restaurantId);
   const restaurantSnap = await getDoc(doc(db, root));
   if (!restaurantSnap.exists()) throw new Error('Your restaurant workspace is not available.');
-  const [categories, items, beverages, tables, orders, tickets] = await Promise.all([
+  const [categories, items, beverages, tables, orders, tickets, featureSettings] = await Promise.all([
     getDocs(query(collection(db, tenantPaths.categoriesCollection(restaurantId)), orderBy('sortOrder', 'asc'))),
     getDocs(query(collection(db, tenantPaths.menuItemsCollection(restaurantId)), orderBy('sortOrder', 'asc'))),
     getDocs(query(collection(db, tenantPaths.beveragesCollection(restaurantId)), orderBy('sortOrder', 'asc'))),
     getDocs(query(collection(db, tenantPaths.tablesCollection(restaurantId)), orderBy('tableNumber', 'asc'))),
     getDocs(query(collection(db, tenantPaths.ordersCollection(restaurantId)), orderBy('createdAt', 'desc'))),
     getDocs(query(collection(db, 'supportTickets'), where('restaurantId', '==', restaurantId), orderBy('createdAt', 'desc'))),
+    getDoc(doc(db, tenantPaths.featureSettingsDoc(restaurantId))),
   ]);
   return {
     restaurant: { id: restaurantSnap.id, ...restaurantSnap.data() } as RestaurantProfile,
+    enabledModules: featureSettings.exists() && Array.isArray(featureSettings.data().enabledModules) ? featureSettings.data().enabledModules as string[] : [],
     categories: categories.docs.map(d => ({ id: d.id, ...d.data() } as MenuCategory)),
     items: items.docs.map(d => ({ id: d.id, ...d.data() } as MenuItem)),
     beverages: beverages.docs.map(d => ({ id: d.id, ...d.data() } as BeverageItem)),
@@ -272,4 +275,15 @@ export async function callOwnerPosApi<T = Record<string, unknown>>(
 
 export async function loadOwnerPosWorkspace(restaurantId: string): Promise<OwnerPosWorkspace> {
   return callOwnerPosApi<OwnerPosWorkspace>(restaurantId, '/pos/workspace');
+}
+
+
+const OPTIONAL_RESTAURANT_MODULES = ['daily_snacks', 'packaged_inventory', 'expiry_batches'] as const;
+export async function saveRestaurantFeatureModules(restaurantId: string, enabledModules: string[]): Promise<void> {
+  const allowed = new Set<string>(OPTIONAL_RESTAURANT_MODULES);
+  const unique = [...new Set(enabledModules)];
+  if (unique.some(module => !allowed.has(module))) throw new Error('Unknown restaurant module selected.');
+  await setDoc(doc(dbForOwner(), tenantPaths.featureSettingsDoc(restaurantId)), {
+    restaurantId, enabledModules: unique, updatedAt: serverTimestamp(),
+  }, { merge: true });
 }

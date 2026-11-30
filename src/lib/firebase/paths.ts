@@ -67,6 +67,9 @@ export const tenantPaths = {
   orderDoc: (restaurantId: string, orderId: string) =>
     `${FIRESTORE_COLLECTIONS.restaurants}/${assertValidFirestoreId(restaurantId, 'restaurantId')}/orders/${assertValidFirestoreId(orderId, 'orderId')}`,
 
+  featureSettingsDoc: (restaurantId: string) =>
+    `restaurants/${assertValidFirestoreId(restaurantId, 'restaurantId')}/featureSettings/current`,
+
   subscriptionDoc: (restaurantId: string) =>
     `${FIRESTORE_COLLECTIONS.restaurants}/${assertValidFirestoreId(restaurantId, 'restaurantId')}/subscription/current`,
 

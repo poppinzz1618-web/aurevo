@@ -444,6 +444,35 @@ service cloud.firestore {
         allow delete: if isSuperAdmin();
       }
 
+            // Packaged products and barcode inventory are tenant-private.
+      match /packagedProducts/{productId} {
+        allow get, list: if isValidId(restaurantId) && (isSuperAdmin() || isActiveTenantOwner(restaurantId));
+        allow create: if isValidId(restaurantId) && isValidId(productId)
+          && isActiveTenantOwner(restaurantId)
+          && incoming().keys().hasAll(['id','restaurantId','barcode','name','brand','purchaseRateMinor','sellingPriceMinor','stockQty','minStock','createdAt','updatedAt'])
+          && incoming().keys().hasOnly(['id','restaurantId','barcode','name','brand','purchaseRateMinor','sellingPriceMinor','stockQty','minStock','createdAt','updatedAt'])
+          && incoming().id == productId && incoming().restaurantId == restaurantId
+          && isValidString(incoming().barcode,3,64) && incoming().barcode.matches('^[A-Za-z0-9_-]+$')
+          && isValidString(incoming().name,1,120) && isValidString(incoming().brand,0,80)
+          && incoming().purchaseRateMinor is int && incoming().purchaseRateMinor >= 0 && incoming().purchaseRateMinor <= 100000000
+          && incoming().sellingPriceMinor is int && incoming().sellingPriceMinor >= 0 && incoming().sellingPriceMinor <= 100000000
+          && incoming().stockQty is int && incoming().stockQty >= 0 && incoming().stockQty <= 1000000
+          && incoming().minStock is int && incoming().minStock >= 0 && incoming().minStock <= 1000000
+          && incoming().createdAt == request.time && incoming().updatedAt == request.time;
+        allow update: if isValidId(restaurantId) && isValidId(productId)
+          && isActiveTenantOwner(restaurantId)
+          && incoming().id == existing().id && incoming().restaurantId == existing().restaurantId
+          && incoming().createdAt == existing().createdAt && incoming().updatedAt == request.time
+          && incoming().keys().hasOnly(['id','restaurantId','barcode','name','brand','purchaseRateMinor','sellingPriceMinor','stockQty','minStock','createdAt','updatedAt'])
+          && isValidString(incoming().barcode,3,64) && incoming().barcode.matches('^[A-Za-z0-9_-]+$')
+          && isValidString(incoming().name,1,120) && isValidString(incoming().brand,0,80)
+          && incoming().purchaseRateMinor is int && incoming().purchaseRateMinor >= 0 && incoming().purchaseRateMinor <= 100000000
+          && incoming().sellingPriceMinor is int && incoming().sellingPriceMinor >= 0 && incoming().sellingPriceMinor <= 100000000
+          && incoming().stockQty is int && incoming().stockQty >= 0 && incoming().stockQty <= 1000000
+          && incoming().minStock is int && incoming().minStock >= 0 && incoming().minStock <= 1000000;
+        allow delete: if isValidId(restaurantId) && isValidId(productId) && isSuperAdmin();
+      }
+
             // Menu Categories
       match /categories/{categoryId} {
         allow get: if isValidId(restaurantId) && isValidId(categoryId) && (

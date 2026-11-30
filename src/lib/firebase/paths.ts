@@ -70,9 +70,6 @@ export const tenantPaths = {
   featureSettingsDoc: (restaurantId: string) =>
     `restaurants/${assertValidFirestoreId(restaurantId, 'restaurantId')}/featureSettings/current`,
 
-  dailySnackDayDoc: (restaurantId: string, dayId: string) =>
-    `restaurants/${assertValidFirestoreId(restaurantId, 'restaurantId')}/dailySnackDays/${assertValidFirestoreId(dayId, 'dayId')}`,
-
   subscriptionDoc: (restaurantId: string) =>
     `${FIRESTORE_COLLECTIONS.restaurants}/${assertValidFirestoreId(restaurantId, 'restaurantId')}/subscription/current`,
 

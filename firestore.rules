@@ -470,6 +470,28 @@ service cloud.firestore {
           && incoming().sellingPriceMinor is int && incoming().sellingPriceMinor >= 0 && incoming().sellingPriceMinor <= 100000000
           && incoming().stockQty is int && incoming().stockQty >= 0 && incoming().stockQty <= 1000000
           && incoming().minStock is int && incoming().minStock >= 0 && incoming().minStock <= 1000000;
+        match /batches/{batchId} {
+          allow get, list: if isValidId(restaurantId) && isValidId(productId) && (isSuperAdmin() || isActiveTenantOwner(restaurantId));
+          allow create: if isValidId(restaurantId) && isValidId(productId) && isValidId(batchId)
+            && isActiveTenantOwner(restaurantId)
+            && incoming().keys().hasAll(['id','restaurantId','productId','expiryDate','receivedQty','remainingQty','purchaseRateMinor','receivedAt','createdAt','updatedAt'])
+            && incoming().keys().hasOnly(['id','restaurantId','productId','expiryDate','receivedQty','remainingQty','purchaseRateMinor','receivedAt','createdAt','updatedAt'])
+            && incoming().id == batchId && incoming().restaurantId == restaurantId && incoming().productId == productId
+            && incoming().expiryDate is string && incoming().expiryDate.size() == 10
+            && incoming().receivedQty is int && incoming().receivedQty > 0 && incoming().receivedQty <= 1000000
+            && incoming().remainingQty == incoming().receivedQty
+            && incoming().purchaseRateMinor is int && incoming().purchaseRateMinor >= 0 && incoming().purchaseRateMinor <= 100000000
+            && incoming().receivedAt == request.time && incoming().createdAt == request.time && incoming().updatedAt == request.time;
+          allow update: if isValidId(restaurantId) && isValidId(productId) && isValidId(batchId)
+            && isActiveTenantOwner(restaurantId)
+            && incoming().id == existing().id && incoming().restaurantId == existing().restaurantId && incoming().productId == existing().productId
+            && incoming().expiryDate == existing().expiryDate && incoming().receivedQty == existing().receivedQty
+            && incoming().purchaseRateMinor == existing().purchaseRateMinor && incoming().receivedAt == existing().receivedAt
+            && incoming().remainingQty is int && incoming().remainingQty >= 0 && incoming().remainingQty <= existing().remainingQty
+            && incoming().updatedAt == request.time
+            && incoming().diff(existing()).affectedKeys().hasOnly(['remainingQty','updatedAt']);
+          allow delete: if isSuperAdmin();
+        }
         allow delete: if isValidId(restaurantId) && isValidId(productId) && isSuperAdmin();
       }
 

@@ -11,6 +11,7 @@ export interface AdminWorkspaceData {
   restaurants: AdminRestaurant[];
   subscriptions: RestaurantSubscription[];
   tickets: SupportTicket[];
+  featureModules: Record<string, string[]>;
   settings: PlatformSettings | null;
 }
 
@@ -30,16 +31,22 @@ export async function loadSuperAdminWorkspace(): Promise<AdminWorkspaceData> {
   const restaurants = restaurantSnap.docs.map((entry) => ({
     id: entry.id, ...(entry.data() as Omit<RestaurantProfile, 'id'>),
   }));
-  const subscriptionResults = await Promise.all(restaurants.map((restaurant) =>
-    getDoc(doc(db, tenantPaths.subscriptionDoc(restaurant.id)))
-  ));
+  const [subscriptionResults, featureSettingsResults] = await Promise.all([
+    Promise.all(restaurants.map((restaurant) => getDoc(doc(db, tenantPaths.subscriptionDoc(restaurant.id))))),
+    Promise.all(restaurants.map((restaurant) => getDoc(doc(db, tenantPaths.featureSettingsDoc(restaurant.id))))),
+  ]);
   const subscriptions = subscriptionResults.flatMap((entry) => entry.exists()
     ? [entry.data() as RestaurantSubscription] : []);
   const tickets = ticketSnap.docs.map((entry) => ({
     id: entry.id, ...(entry.data() as Omit<SupportTicket, 'id'>),
   }));
+  const featureModules = Object.fromEntries(restaurants.map((restaurant, index) => {
+    const snapshot = featureSettingsResults[index];
+    const enabled = snapshot?.exists() ? snapshot.data().enabledModules : [];
+    return [restaurant.id, Array.isArray(enabled) ? enabled.filter((value: unknown) => typeof value === 'string') : []];
+  }));
   return {
-    restaurants, subscriptions, tickets,
+    restaurants, subscriptions, tickets, featureModules,
     settings: settingsSnap.exists()
       ? ({ id: settingsSnap.id, ...settingsSnap.data() } as PlatformSettings)
       : null,
@@ -148,4 +155,15 @@ export async function saveRestaurantSubscription(input: {
   };
   if (existing.exists()) await updateDoc(ref, payload);
   else await setDoc(ref, payload);
+}
+
+
+export async function saveTenantFeatureModules(restaurantId: string, enabledModules: string[]): Promise<void> {
+  const allowed = new Set(['daily_snacks', 'packaged_inventory', 'expiry_batches']);
+  const unique = [...new Set(enabledModules)];
+  if (unique.some(module => !allowed.has(module))) throw new Error('Unknown restaurant module selected.');
+  const { db } = services();
+  await setDoc(doc(db, tenantPaths.featureSettingsDoc(restaurantId)), {
+    restaurantId, enabledModules: unique, updatedAt: serverTimestamp(),
+  }, { merge: true });
 }

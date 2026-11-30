@@ -665,6 +665,13 @@ service cloud.firestore {
           && (isSuperAdmin() || isActiveTenantOwner(restaurantId));
       }
 
+      // POS audit trail is immutable to clients; tenant owners and Super Admins may read it.
+      match /posAuditLogs/{auditId} {
+        allow get, list: if isValidId(restaurantId) && isValidId(auditId)
+          && (isSuperAdmin() || isActiveTenantOwner(restaurantId));
+        allow create, update, delete: if false;
+      }
+
       // Customer Orders (Server-verified creation only; strictly isolated per restaurant)
       match /orders/{orderId} {
         allow get: if isValidId(restaurantId) && isValidId(orderId) && (

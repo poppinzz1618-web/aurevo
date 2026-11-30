@@ -338,12 +338,14 @@ export async function consumePackagedStockFifo(restaurantId: string, productId: 
   const db = dbForOwner();
   const productRef = doc(db, 'restaurants/' + restaurantId + '/packagedProducts/' + productId);
   const batchesQuery = query(collection(db, 'restaurants/' + restaurantId + '/packagedProducts/' + productId + '/batches'), orderBy('expiryDate', 'asc'));
+  const batchRefs = (await getDocs(batchesQuery)).docs.map(item => item.ref);
   await runTransaction(db, async transaction => {
-    const [productSnap, batchesSnap] = await Promise.all([transaction.get(productRef), transaction.get(batchesQuery)]);
+    const productSnap = await transaction.get(productRef);
     if (!productSnap.exists()) throw new Error('Packaged product not found.');
     const product = productSnap.data();
+    const batchSnapshots = await Promise.all(batchRefs.map(ref => transaction.get(ref)));
     if (Number(product.stockQty || 0) < quantity) throw new Error('Insufficient packaged stock.');
-    const available = batchesSnap.docs.filter(item => Number(item.data().remainingQty || 0) > 0);
+    const available = batchSnapshots.filter(item => item.exists() && Number(item.data().remainingQty || 0) > 0);
     const total = available.reduce((sum, item) => sum + Number(item.data().remainingQty || 0), 0);
     if (total < quantity) throw new Error('Some stock has no expiry batch. Register its opening batch before FIFO deduction.');
     let remaining = quantity;

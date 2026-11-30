@@ -470,6 +470,361 @@ service cloud.firestore {
           && incoming().sellingPriceMinor is int && incoming().sellingPriceMinor >= 0 && incoming().sellingPriceMinor <= 100000000
           && incoming().stockQty is int && incoming().stockQty >= 0 && incoming().stockQty <= 1000000
           && incoming().minStock is int && incoming().minStock >= 0 && incoming().minStock <= 1000000;
+        match /batches/{batchId} {
+          allow get, list: if isValidId(restaurantId) && isValidId(productId) && (isSuperAdmin() || isActiveTenantOwner(restaurantId));
+          allow create: if isValidId(restaurantId) && isValidId(productId) && isValidId(batchId)
+            && isActiveTenantOwner(restaurantId)
+            && incoming().keys().hasAll(['id','restaurantId','productId','expiryDate','receivedQty','remainingQty','purchaseRateMinor','receivedAt','createdAt','updatedAt'])
+            && incoming().keys().hasOnly(['id','restaurantId','productId','expiryDate','receivedQty','remainingQty','purchaseRateMinor','receivedAt','createdAt','updatedAt'])
+            && incoming().id == batchId && incoming().restaurantId == restaurantId && incoming().productId == productId
+            && incoming().expiryDate is string && incoming().expiryDate.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}
+      match /categories/{categoryId} {
+        allow get: if isValidId(restaurantId) && isValidId(categoryId) && (
+          isSuperAdmin()
+          || isActiveTenantOwner(restaurantId)
+          || (isPublishedRestaurant(restaurantId) && existing().isVisible == true)
+        );
+        allow list: if isValidId(restaurantId) && (
+          isSuperAdmin()
+          || isActiveTenantOwner(restaurantId)
+          || (isPublishedRestaurant(restaurantId) && existing().isVisible == true)
+        );
+        allow create: if isValidId(restaurantId) && isValidId(categoryId)
+          && (isSuperAdmin() || isActiveTenantOwner(restaurantId))
+          && isValidCategoryData(incoming(), restaurantId, categoryId)
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time;
+        allow update: if isValidId(restaurantId) && isValidId(categoryId)
+          && (isSuperAdmin() || isActiveTenantOwner(restaurantId))
+          && isValidCategoryData(incoming(), restaurantId, categoryId)
+          && incoming().diff(existing()).affectedKeys().hasOnly([
+            'name', 'description', 'sortOrder', 'isVisible', 'updatedAt'
+          ])
+          && incoming().id == existing().id
+          && incoming().restaurantId == existing().restaurantId
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time;
+        allow delete: if isValidId(restaurantId) && isValidId(categoryId)
+          && (isSuperAdmin() || isActiveTenantOwner(restaurantId));
+      }
+
+      // Menu Items
+      // Direct `get` checks BOTH denormalized `categoryVisible` and the live parent category document.
+      // Public `list` enforces `isPublished == true && categoryVisible == true` so clients must filter explicitly.
+      match /menuItems/{itemId} {
+        allow get: if isValidId(restaurantId) && isValidId(itemId) && (
+          isSuperAdmin()
+          || isActiveTenantOwner(restaurantId)
+          || (
+            isPublishedRestaurant(restaurantId)
+            && existing().isPublished == true
+            && existing().categoryVisible == true
+            && isCategoryVisible(restaurantId, existing().categoryId)
+          )
+        );
+        allow list: if isValidId(restaurantId) && (
+          isSuperAdmin()
+          || isActiveTenantOwner(restaurantId)
+          || (
+            isPublishedRestaurant(restaurantId)
+            && existing().isPublished == true
+            && existing().categoryVisible == true
+          )
+        );
+        allow create: if isValidId(restaurantId) && isValidId(itemId)
+          && (isSuperAdmin() || isActiveTenantOwner(restaurantId))
+          && isValidMenuItemData(incoming(), restaurantId, itemId)
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time;
+        allow update: if isValidId(restaurantId) && isValidId(itemId)
+          && (isSuperAdmin() || isActiveTenantOwner(restaurantId))
+          && isValidMenuItemData(incoming(), restaurantId, itemId)
+          && incoming().diff(existing()).affectedKeys().hasOnly([
+            'categoryId', 'name', 'description', 'priceMinor', 'purchaseCostMinor', 'currency',
+            'imageUrl', 'isAvailable', 'isPublished', 'categoryVisible',
+            'dietaryTags', 'sortOrder', 'updatedAt'
+          ])
+          && incoming().id == existing().id
+          && incoming().restaurantId == existing().restaurantId
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time;
+        allow delete: if isValidId(restaurantId) && isValidId(itemId)
+          && (isSuperAdmin() || isActiveTenantOwner(restaurantId));
+      }
+
+      // Public-safe beverage catalogue mirror. Never expose private FIFO batch costs.
+      match /beverageMenu/{beverageId} {
+        allow get: if isValidId(restaurantId) && isValidId(beverageId) && (
+          isSuperAdmin() || isActiveTenantOwner(restaurantId)
+          || (isPublishedRestaurant(restaurantId) && existing().isPublished == true)
+        );
+        allow list: if isValidId(restaurantId) && (
+          isSuperAdmin() || isActiveTenantOwner(restaurantId)
+          || (isPublishedRestaurant(restaurantId) && existing().isPublished == true)
+        );
+        allow create: if isValidId(restaurantId) && isValidId(beverageId)
+          && (isSuperAdmin() || isActiveTenantOwner(restaurantId))
+          && incoming().keys().hasAll(['id','restaurantId','name','description','priceMinor','currency','imageUrl','isPublished','isAvailable','sortOrder','createdAt','updatedAt'])
+          && incoming().keys().hasOnly(['id','restaurantId','name','description','priceMinor','currency','imageUrl','isPublished','isAvailable','sortOrder','createdAt','updatedAt'])
+          && incoming().id == beverageId && incoming().restaurantId == restaurantId
+          && isValidString(incoming().name,1,120) && isValidString(incoming().description,0,800)
+          && incoming().priceMinor is int && incoming().priceMinor >= 0 && incoming().priceMinor <= 100000000
+          && isValidCurrency(incoming().currency) && isValidOptionalUrl(incoming().imageUrl)
+          && incoming().isPublished is bool && incoming().isAvailable is bool
+          && incoming().sortOrder is int && incoming().sortOrder >= 0 && incoming().sortOrder <= 10000
+          && incoming().createdAt == request.time && incoming().updatedAt == request.time;
+        allow update: if isValidId(restaurantId) && isValidId(beverageId)
+          && (isSuperAdmin() || isActiveTenantOwner(restaurantId))
+          && incoming().id == existing().id && incoming().restaurantId == existing().restaurantId
+          && incoming().createdAt == existing().createdAt && incoming().updatedAt == request.time
+          && incoming().keys().hasOnly(['id','restaurantId','name','description','priceMinor','currency','imageUrl','isPublished','isAvailable','sortOrder','createdAt','updatedAt'])
+          && isValidString(incoming().name,1,120) && incoming().priceMinor is int
+          && incoming().priceMinor >= 0 && incoming().priceMinor <= 100000000
+          && incoming().isPublished is bool && incoming().isAvailable is bool
+          && isValidCurrency(incoming().currency) && isValidOptionalUrl(incoming().imageUrl);
+        allow delete: if isValidId(restaurantId) && isValidId(beverageId)
+          && (isSuperAdmin() || isActiveTenantOwner(restaurantId))
+          && existing().isAvailable == false;
+      }
+
+      // Tenant-scoped Common Beverages. Batch history is stored with the beverage document
+      // so stock receipts and FIFO deductions can be committed atomically by the Order API.
+      match /beverages/{beverageId} {
+        allow get: if isValidId(restaurantId) && isValidId(beverageId) && (
+          isSuperAdmin() || isActiveTenantOwner(restaurantId)
+        );
+        allow list: if isValidId(restaurantId) && (isSuperAdmin() || isActiveTenantOwner(restaurantId));
+        allow create: if isValidId(restaurantId) && isValidId(beverageId)
+          && (isSuperAdmin() || isActiveTenantOwner(restaurantId))
+          && incoming().keys().hasAll(['id','restaurantId','name','description','priceMinor','currency','imageUrl','isPublished','isAvailable','stockAvailable','batches','stockAdjustments','sortOrder','createdAt','updatedAt'])
+          && incoming().keys().hasOnly(['id','restaurantId','name','description','priceMinor','currency','imageUrl','isPublished','isAvailable','stockAvailable','batches','stockAdjustments','sortOrder','createdAt','updatedAt'])
+          && incoming().id == beverageId && incoming().restaurantId == restaurantId
+          && isValidString(incoming().name,1,120) && isValidString(incoming().description,0,800)
+          && incoming().priceMinor is int && incoming().priceMinor >= 0 && incoming().priceMinor <= 100000000
+          && isValidCurrency(incoming().currency) && isValidOptionalUrl(incoming().imageUrl)
+          && incoming().isPublished is bool && incoming().isAvailable is bool
+          && incoming().stockAvailable is int && incoming().stockAvailable >= 0
+          && incoming().batches is list && incoming().batches.size() <= 500
+          && incoming().stockAdjustments is list && incoming().stockAdjustments.size() <= 200
+          && incoming().sortOrder is int && incoming().sortOrder >= 0 && incoming().sortOrder <= 10000
+          && incoming().createdAt == request.time && incoming().updatedAt == request.time;
+        allow update: if isValidId(restaurantId) && isValidId(beverageId)
+          && (isSuperAdmin() || isActiveTenantOwner(restaurantId))
+          && incoming().id == existing().id && incoming().restaurantId == existing().restaurantId
+          && incoming().createdAt == existing().createdAt && incoming().updatedAt == request.time
+          && incoming().keys().hasOnly(['id','restaurantId','name','description','priceMinor','currency','imageUrl','isPublished','isAvailable','stockAvailable','batches','stockAdjustments','sortOrder','createdAt','updatedAt'])
+          && isValidString(incoming().name,1,120) && incoming().priceMinor is int
+          && incoming().priceMinor >= 0 && incoming().priceMinor <= 100000000
+          && incoming().stockAvailable is int && incoming().stockAvailable >= 0
+          && incoming().batches is list && incoming().batches.size() <= 500
+          && incoming().stockAdjustments is list && incoming().stockAdjustments.size() <= 200;
+        allow delete: if isValidId(restaurantId) && isValidId(beverageId)
+          && (isSuperAdmin() || isActiveTenantOwner(restaurantId))
+          && existing().stockAvailable == 0;
+      }
+
+      // Dining Tables & QR Code Bindings
+      match /tables/{tableId} {
+        allow get: if isValidId(restaurantId) && isValidId(tableId) && (
+          isSuperAdmin()
+          || isActiveTenantOwner(restaurantId)
+          || (isPublishedRestaurant(restaurantId) && existing().active == true)
+        );
+        allow list: if isValidId(restaurantId)
+          && (isSuperAdmin() || isActiveTenantOwner(restaurantId));
+        allow create: if isValidId(restaurantId) && isValidId(tableId)
+          && (isSuperAdmin() || isActiveTenantOwner(restaurantId))
+          && isValidTableData(incoming(), restaurantId, tableId);
+        allow update: if isValidId(restaurantId) && isValidId(tableId)
+          && (isSuperAdmin() || isActiveTenantOwner(restaurantId))
+          && isValidTableData(incoming(), restaurantId, tableId)
+          && incoming().diff(existing()).affectedKeys().hasOnly([
+            'tableNumber', 'label', 'seatCapacity', 'active', 'qrPath'
+          ])
+          && incoming().id == existing().id
+          && incoming().restaurantId == existing().restaurantId;
+        allow delete: if isValidId(restaurantId) && isValidId(tableId)
+          && (isSuperAdmin() || isActiveTenantOwner(restaurantId));
+      }
+
+      // Customer Orders (Server-verified creation only; strictly isolated per restaurant)
+      match /orders/{orderId} {
+        allow get: if isValidId(restaurantId) && isValidId(orderId) && (
+          isSuperAdmin()
+          || isActiveTenantOwner(restaurantId)
+          || (isAuthenticated() && existing().customerUid == request.auth.uid)
+        );
+        allow list: if isValidId(restaurantId) && (
+          isSuperAdmin()
+          || isActiveTenantOwner(restaurantId)
+        );
+        // Direct client order creation is forbidden; orders must go through createVerifiedOrder.
+        allow create: if false;
+        allow update: if isValidId(restaurantId)
+          && isValidId(orderId)
+          && hasImmutableOrderFinancials()
+          && incoming().updatedAt == request.time
+          && (
+            (
+              isSuperAdmin()
+              && incoming().diff(existing()).affectedKeys().hasOnly([
+                'status', 'updatedAt'
+              ])
+              && incoming().status in ['pending', 'confirmed', 'preparing', 'ready', 'served', 'cancelled']
+              && incoming().pricingVerified == existing().pricingVerified
+            )
+            || (
+              isActiveTenantOwner(restaurantId)
+              && existing().pricingVerified == true
+              && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt'])
+              && existing().status in ['pending', 'confirmed', 'preparing', 'ready']
+              && isValidOrderStatusTransition(existing().status, incoming().status)
+              && incoming().pricingVerified == existing().pricingVerified
+            )
+          );
+        // Preserve financial & operational audit trail; orders cannot be deleted from clients.
+        allow delete: if false;
+      }
+
+      // Server-exclusive atomic idempotency locks for the verified Order API Worker
+      match /orderIdempotency/{idempotencyKeyHash} {
+        allow read, write: if false;
+      }
+
+      // Restaurant Subscription & Billing State (never public)
+      match /subscription/{docId} {
+        allow get: if isValidId(restaurantId) && docId == 'current'
+          && (isSuperAdmin() || isActiveTenantOwner(restaurantId));
+        allow list: if isSuperAdmin();
+        allow create: if isValidId(restaurantId) && docId == 'current'
+          && isSuperAdmin()
+          && isValidSubscriptionData(incoming(), restaurantId)
+          && incoming().updatedAt == request.time;
+        allow update: if isValidId(restaurantId) && docId == 'current'
+          && isSuperAdmin()
+          && isValidSubscriptionData(incoming(), restaurantId)
+          && incoming().diff(existing()).affectedKeys().hasOnly([
+            'planId', 'status', 'monthlyPriceMinor', 'currency',
+            'currentPeriodStart', 'currentPeriodEnd', 'updatedAt'
+          ])
+          && incoming().restaurantId == existing().restaurantId
+          && incoming().updatedAt == request.time;
+        allow delete: if isValidId(restaurantId) && docId == 'current' && isSuperAdmin();
+      }
+    }
+
+    // -----------------------------------------------------------------------
+    // User Profiles (Private PII isolation; no self-assigned role/tenant escalation)
+    // -----------------------------------------------------------------------
+    match /users/{userId} {
+      allow get: if isValidId(userId)
+        && (isSuperAdmin() || (isAuthenticated() && request.auth.uid == userId));
+      allow list: if isSuperAdmin();
+      allow create: if isValidId(userId)
+        && isSuperAdmin()
+        && isValidUserData(incoming(), userId)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isValidId(userId) && (
+        (
+          isSuperAdmin()
+          && isValidUserData(incoming(), userId)
+          && incoming().diff(existing()).affectedKeys().hasOnly([
+            'email', 'displayName', 'role', 'restaurantId', 'updatedAt'
+          ])
+          && incoming().uid == existing().uid
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+        )
+        || (
+          isAuthenticated()
+          && request.auth.uid == userId
+          && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'updatedAt'])
+          && isValidString(incoming().displayName, 1, 100)
+          && incoming().uid == existing().uid
+          && incoming().email == existing().email
+          && incoming().role == existing().role
+          && incoming().restaurantId == existing().restaurantId
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+        )
+      );
+      allow delete: if isValidId(userId) && isSuperAdmin();
+    }
+
+    // -----------------------------------------------------------------------
+    // Support Tickets (Tenant-scoped + Super Admin oversight)
+    // -----------------------------------------------------------------------
+    match /supportTickets/{ticketId} {
+      allow get: if isValidId(ticketId) && (
+        isSuperAdmin()
+        || (
+          isAuthenticated()
+          && request.auth.token.role == 'restaurant_owner'
+          && request.auth.token.restaurantId is string
+          && request.auth.token.restaurantId.size() > 0
+          && existing().restaurantId == request.auth.token.restaurantId
+          && isActiveTenantOwner(existing().restaurantId)
+        )
+      );
+      allow list: if isSuperAdmin()
+        || (
+          isAuthenticated()
+          && request.auth.token.role == 'restaurant_owner'
+          && request.auth.token.restaurantId is string
+          && request.auth.token.restaurantId.size() > 0
+          && existing().restaurantId == request.auth.token.restaurantId
+        );
+      allow create: if isValidId(ticketId)
+        && isAuthenticated()
+        && request.auth.token.role == 'restaurant_owner'
+        && request.auth.token.restaurantId is string
+        && isActiveTenantOwner(request.auth.token.restaurantId)
+        && isValidSupportTicketCreate(incoming(), ticketId, request.auth.token.restaurantId);
+      allow update: if isValidId(ticketId)
+        && isSuperAdmin()
+        && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'priority', 'updatedAt'])
+        && incoming().status in ['open', 'in_progress', 'resolved']
+        && incoming().priority in ['normal', 'high', 'urgent']
+        && incoming().updatedAt == request.time;
+      allow delete: if isValidId(ticketId) && isSuperAdmin();
+    }
+
+    // -----------------------------------------------------------------------
+    // Platform Settings (Super Admin Exclusive)
+    // -----------------------------------------------------------------------
+    match /platformSettings/{docId} {
+      allow get: if isValidId(docId) && isSuperAdmin();
+      allow list: if isSuperAdmin();
+      allow create, update: if isValidId(docId)
+        && isSuperAdmin()
+        && isValidPlatformSettingsData(incoming(), docId);
+      allow delete: if isValidId(docId) && isSuperAdmin();
+    }
+
+    // -----------------------------------------------------------------------
+    // Server-Exclusive Order Rate-Limit Counters (verified Order API Worker only)
+    // -----------------------------------------------------------------------
+    match /orderRateLimits/{uidHash} {
+      allow read, write: if false;
+    }
+  }
+}
+)
+            && incoming().receivedQty is int && incoming().receivedQty > 0 && incoming().receivedQty <= 1000000
+            && incoming().remainingQty == incoming().receivedQty
+            && incoming().purchaseRateMinor is int && incoming().purchaseRateMinor >= 0 && incoming().purchaseRateMinor <= 100000000
+            && incoming().receivedAt == request.time && incoming().createdAt == request.time && incoming().updatedAt == request.time;
+          allow update: if isValidId(restaurantId) && isValidId(productId) && isValidId(batchId)
+            && isActiveTenantOwner(restaurantId)
+            && incoming().id == existing().id && incoming().restaurantId == existing().restaurantId && incoming().productId == existing().productId
+            && incoming().expiryDate == existing().expiryDate && incoming().receivedQty == existing().receivedQty
+            && incoming().purchaseRateMinor == existing().purchaseRateMinor && incoming().receivedAt == existing().receivedAt
+            && incoming().remainingQty is int && incoming().remainingQty >= 0 && incoming().remainingQty <= existing().remainingQty
+            && incoming().updatedAt == request.time
+            && incoming().diff(existing()).affectedKeys().hasOnly(['remainingQty','updatedAt']);
+          allow delete: if isSuperAdmin();
+        }
         allow delete: if isValidId(restaurantId) && isValidId(productId) && isSuperAdmin();
       }
 

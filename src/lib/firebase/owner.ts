@@ -309,3 +309,52 @@ export async function savePackagedProduct(restaurantId: string, product: Omit<Pa
   const db = dbForOwner(); const ref = doc(db, 'restaurants/' + restaurantId + '/packagedProducts/' + product.id); const old = await getDoc(ref);
   await setDoc(ref, { ...product, barcode: product.barcode.trim(), name: product.name.trim(), brand: product.brand.trim(), restaurantId, ...(old.exists() ? {} : { createdAt: serverTimestamp() }), updatedAt: serverTimestamp() }, { merge: true });
 }
+
+
+export interface ExpiryBatchRecord { id: string; restaurantId: string; productId: string; expiryDate: string; receivedQty: number; remainingQty: number; purchaseRateMinor: number; receivedAt?: unknown; createdAt?: unknown; updatedAt?: unknown; }
+export async function loadExpiryBatches(restaurantId: string): Promise<ExpiryBatchRecord[]> {
+  const products = await loadPackagedProducts(restaurantId);
+  const rows = await Promise.all(products.map(async product => {
+    const snap = await getDocs(query(collection(dbForOwner(), 'restaurants/' + restaurantId + '/packagedProducts/' + product.id + '/batches'), orderBy('expiryDate', 'asc')));
+    return snap.docs.map(item => item.data() as ExpiryBatchRecord);
+  }));
+  return rows.flat();
+}
+export async function receivePackagedExpiryBatch(restaurantId: string, productId: string, input: { quantity: number; purchaseRateMinor: number; expiryDate: string }): Promise<void> {
+  if (!Number.isInteger(input.quantity) || input.quantity <= 0 || !Number.isInteger(input.purchaseRateMinor) || input.purchaseRateMinor < 0 || !/^\\d{4}-\\d{2}-\\d{2}$/.test(input.expiryDate)) throw new Error('Enter a valid quantity, purchase rate and expiry date.');
+  const db = dbForOwner();
+  const productRef = doc(db, 'restaurants/' + restaurantId + '/packagedProducts/' + productId);
+  const batchRef = doc(collection(db, 'restaurants/' + restaurantId + '/packagedProducts/' + productId + '/batches'));
+  await runTransaction(db, async transaction => {
+    const productSnap = await transaction.get(productRef);
+    if (!productSnap.exists()) throw new Error('Packaged product not found.');
+    const product = productSnap.data();
+    transaction.set(batchRef, { id: batchRef.id, restaurantId, productId, expiryDate: input.expiryDate, receivedQty: input.quantity, remainingQty: input.quantity, purchaseRateMinor: input.purchaseRateMinor, receivedAt: serverTimestamp(), createdAt: serverTimestamp(), updatedAt: serverTimestamp() });
+    transaction.update(productRef, { stockQty: Number(product.stockQty || 0) + input.quantity, purchaseRateMinor: input.purchaseRateMinor, updatedAt: serverTimestamp() });
+  });
+}
+export async function consumePackagedStockFifo(restaurantId: string, productId: string, quantity = 1): Promise<void> {
+  if (!Number.isInteger(quantity) || quantity <= 0) throw new Error('Quantity must be greater than zero.');
+  const db = dbForOwner();
+  const productRef = doc(db, 'restaurants/' + restaurantId + '/packagedProducts/' + productId);
+  const batchesQuery = query(collection(db, 'restaurants/' + restaurantId + '/packagedProducts/' + productId + '/batches'), orderBy('expiryDate', 'asc'));
+  await runTransaction(db, async transaction => {
+    const [productSnap, batchesSnap] = await Promise.all([transaction.get(productRef), transaction.get(batchesQuery)]);
+    if (!productSnap.exists()) throw new Error('Packaged product not found.');
+    const product = productSnap.data();
+    if (Number(product.stockQty || 0) < quantity) throw new Error('Insufficient packaged stock.');
+    const available = batchesSnap.docs.filter(item => Number(item.data().remainingQty || 0) > 0);
+    const total = available.reduce((sum, item) => sum + Number(item.data().remainingQty || 0), 0);
+    if (total < quantity) throw new Error('Some stock has no expiry batch. Register its opening batch before FIFO deduction.');
+    let remaining = quantity;
+    for (const batch of available) {
+      if (!remaining) break;
+      const data = batch.data();
+      const current = Number(data.remainingQty || 0);
+      const used = Math.min(current, remaining);
+      transaction.update(batch.ref, { remainingQty: current - used, updatedAt: serverTimestamp() });
+      remaining -= used;
+    }
+    transaction.update(productRef, { stockQty: Number(product.stockQty) - quantity, updatedAt: serverTimestamp() });
+  });
+}

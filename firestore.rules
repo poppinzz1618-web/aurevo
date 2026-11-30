@@ -477,9 +477,7 @@ service cloud.firestore {
             && incoming().keys().hasAll(['id','restaurantId','productId','expiryDate','receivedQty','remainingQty','purchaseRateMinor','receivedAt','createdAt','updatedAt'])
             && incoming().keys().hasOnly(['id','restaurantId','productId','expiryDate','receivedQty','remainingQty','purchaseRateMinor','receivedAt','createdAt','updatedAt'])
             && incoming().id == batchId && incoming().restaurantId == restaurantId && incoming().productId == productId
-            && incoming().expiryDate is string && incoming().expiryDate.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}
-            // Menu Categories
-)
+            && incoming().expiryDate is string && incoming().expiryDate.size() == 10
             && incoming().receivedQty is int && incoming().receivedQty > 0 && incoming().receivedQty <= 1000000
             && incoming().remainingQty == incoming().receivedQty
             && incoming().purchaseRateMinor is int && incoming().purchaseRateMinor >= 0 && incoming().purchaseRateMinor <= 100000000

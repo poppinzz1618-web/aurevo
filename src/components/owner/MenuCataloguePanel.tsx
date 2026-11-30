@@ -1,5 +1,5 @@
-import { useMemo, useState, type FormEvent } from 'react';
-import { deleteOwnerCategory, deleteOwnerMenuItem, loadOwnerWorkspace, saveOwnerCategory, saveOwnerMenuItem } from '../../lib/firebase/owner';
+import { useEffect, useMemo, useState, type FormEvent } from 'react';
+import { deleteOwnerCategory, deleteOwnerMenuItem, loadOwnerWorkspace, loadPackagedProducts, saveOwnerCategory, saveOwnerMenuItem, type PackagedProductRecord } from '../../lib/firebase/owner';
 import type { MenuCategory, MenuItem } from '../../lib/firebase/types';
 import type { OwnerWorkspace } from '../../lib/firebase/owner';
 
@@ -10,12 +10,12 @@ interface Props {
 }
 
 type CategoryDraft = { id?: string; name: string; description: string; sortOrder: string; isVisible: boolean };
-type ItemDraft = { id?: string; categoryId: string; name: string; description: string; price: string; purchaseCost: string; imageUrl: string; isAvailable: boolean; isPublished: boolean; dietaryTags: string; sortOrder: string };
+type ItemDraft = { id?: string; categoryId: string; name: string; description: string; price: string; purchaseCost: string; imageUrl: string; isAvailable: boolean; isPublished: boolean; dietaryTags: string; sortOrder: string; packagedProductId: string; packagedStockPerMenuUnit: string };
 
 const inputClass = 'w-full rounded-lg border border-[#D7E0E8] px-3 py-2 text-sm';
 const buttonClass = 'rounded-lg bg-[#071D35] px-3.5 py-2 text-xs font-semibold text-white disabled:opacity-50';
 const emptyCategory = (): CategoryDraft => ({ name: '', description: '', sortOrder: '0', isVisible: true });
-const emptyItem = (categoryId = ''): ItemDraft => ({ categoryId, name: '', description: '', price: '', purchaseCost: '', imageUrl: '', isAvailable: true, isPublished: true, dietaryTags: '', sortOrder: '0' });
+const emptyItem = (categoryId = ''): ItemDraft => ({ categoryId, name: '', description: '', price: '', purchaseCost: '', imageUrl: '', isAvailable: true, isPublished: true, dietaryTags: '', sortOrder: '0', packagedProductId: '', packagedStockPerMenuUnit: '1' });
 const money = (minor: number, currency: string) => new Intl.NumberFormat('en-IN', { style: 'currency', currency }).format(minor / 100);
 
 export function MenuCataloguePanel({ data, restaurantId, onRefresh }: Props) {
@@ -27,6 +27,8 @@ export function MenuCataloguePanel({ data, restaurantId, onRefresh }: Props) {
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState('');
   const [error, setError] = useState(false);
+  const [packagedProducts, setPackagedProducts] = useState<PackagedProductRecord[]>([]);
+  useEffect(() => { let active = true; loadPackagedProducts(restaurantId).then(rows => { if (active) setPackagedProducts(rows); }).catch(() => { if (active) setPackagedProducts([]); }); return () => { active = false; }; }, [restaurantId]);
 
   const categoryById = useMemo(() => new Map(data.categories.map(category => [category.id, category])), [data.categories]);
 
@@ -57,7 +59,7 @@ export function MenuCataloguePanel({ data, restaurantId, onRefresh }: Props) {
             price: item.priceMinor / 100, purchaseCost: item.purchaseCostMinor == null ? null : item.purchaseCostMinor / 100, currency: item.currency, imageUrl: item.imageUrl ?? '',
             isAvailable: item.isAvailable, isPublished: item.isPublished,
             categoryVisible: categoryDraft.isVisible, dietaryTags: item.dietaryTags,
-            sortOrder: item.sortOrder,
+            sortOrder: item.sortOrder, packagedProductId: item.packagedProductId, packagedStockPerMenuUnit: item.packagedStockPerMenuUnit ?? 1,
           });
         }
       }
@@ -79,7 +81,7 @@ export function MenuCataloguePanel({ data, restaurantId, onRefresh }: Props) {
     if (tags.length > 10 || tags.some(tag => tag.length > 32)) { setError(true); setMessage('Use up to 10 dietary tags, each no longer than 32 characters.'); return; }
     await run(() => saveOwnerMenuItem(restaurantId, {
       ...itemDraft, price, purchaseCost, currency: data.restaurant.currency, categoryVisible: selected.isVisible,
-      dietaryTags: tags, sortOrder,
+      dietaryTags: tags, sortOrder, packagedProductId: itemDraft.packagedProductId || null, packagedStockPerMenuUnit: Number(itemDraft.packagedStockPerMenuUnit || 1),
     }), editingItem ? 'Menu item updated.' : 'Menu item created.');
     setItemDraft(emptyItem()); setEditingItem(false);
   }
@@ -91,7 +93,7 @@ export function MenuCataloguePanel({ data, restaurantId, onRefresh }: Props) {
   }
 
   function startEditItem(item: MenuItem) {
-    setItemDraft({ id: item.id, categoryId: item.categoryId, name: item.name, description: item.description, price: String(item.priceMinor / 100), purchaseCost: item.purchaseCostMinor == null ? '' : String(item.purchaseCostMinor / 100), imageUrl: item.imageUrl ?? '', isAvailable: item.isAvailable, isPublished: item.isPublished, dietaryTags: item.dietaryTags.join(', '), sortOrder: String(item.sortOrder) });
+    setItemDraft({ id: item.id, categoryId: item.categoryId, name: item.name, description: item.description, price: String(item.priceMinor / 100), purchaseCost: item.purchaseCostMinor == null ? '' : String(item.purchaseCostMinor / 100), imageUrl: item.imageUrl ?? '', isAvailable: item.isAvailable, isPublished: item.isPublished, dietaryTags: item.dietaryTags.join(', '), sortOrder: String(item.sortOrder), packagedProductId: item.packagedProductId || '', packagedStockPerMenuUnit: String(item.packagedStockPerMenuUnit || 1) });
     setEditingItem(true);
     setMessage('');
   }
@@ -157,6 +159,8 @@ export function MenuCataloguePanel({ data, restaurantId, onRefresh }: Props) {
         <textarea maxLength={800} rows={2} className={inputClass} placeholder="Description (optional)" value={itemDraft.description} onChange={event => setItemDraft(draft => ({ ...draft, description: event.target.value }))} />
         <input required type="number" min="0" max="1000000" step="0.01" className={inputClass} placeholder="Selling price (menu rate) in INR" value={itemDraft.price} onChange={event => setItemDraft(draft => ({ ...draft, price: event.target.value }))} />
         <input type="number" min="0" max="1000000" step="0.01" className={inputClass} placeholder="Purchase cost in INR (optional)" value={itemDraft.purchaseCost} onChange={event => setItemDraft(draft => ({ ...draft, purchaseCost: event.target.value }))} />
+        <label className="block text-xs">Packaged stock link (optional)<select className={inputClass+' mt-1'} value={itemDraft.packagedProductId} onChange={event => setItemDraft(draft => ({ ...draft, packagedProductId: event.target.value }))}><option value="">No packaged stock deduction</option>{packagedProducts.map(product => <option key={product.id} value={product.id}>{product.name} · Stock {product.stockQty}</option>)}</select></label>
+        {itemDraft.packagedProductId && <label className="block text-xs">Packaged units used per menu quantity<input type="number" min="1" max="99" step="1" className={inputClass+' mt-1'} value={itemDraft.packagedStockPerMenuUnit} onChange={event => setItemDraft(draft => ({ ...draft, packagedStockPerMenuUnit: event.target.value }))}/></label>}
         <input type="url" className={inputClass} placeholder="Image URL (optional, HTTPS)" value={itemDraft.imageUrl} onChange={event => setItemDraft(draft => ({ ...draft, imageUrl: event.target.value }))} />
         <input className={inputClass} placeholder="Dietary tags, comma separated" value={itemDraft.dietaryTags} onChange={event => setItemDraft(draft => ({ ...draft, dietaryTags: event.target.value }))} />
         <input type="number" min="0" max="10000" step="1" className={inputClass} placeholder="Display order" value={itemDraft.sortOrder} onChange={event => setItemDraft(draft => ({ ...draft, sortOrder: event.target.value }))} />
@@ -174,7 +178,7 @@ export function MenuCataloguePanel({ data, restaurantId, onRefresh }: Props) {
             <div><strong className="text-sm text-[#071D35]">{category.name}</strong><p className="text-xs text-[#617488]">{linkedItems.length} items · {category.isVisible ? 'Visible' : 'Hidden'} · Order {category.sortOrder}</p></div>
             <div className="flex flex-wrap gap-3"><button className="text-xs font-medium text-[#007E6B] underline" onClick={() => startEditCategory(category)}>Edit</button><button disabled={busy} className="text-xs font-medium text-[#007E6B] underline" onClick={() => void run(async () => {
               await saveOwnerCategory(restaurantId, { id: category.id, name: category.name, description: category.description, sortOrder: category.sortOrder, isVisible: !category.isVisible });
-              for (const item of linkedItems) await saveOwnerMenuItem(restaurantId, { id: item.id, categoryId: item.categoryId, name: item.name, description: item.description, price: item.priceMinor / 100, purchaseCost: item.purchaseCostMinor == null ? null : item.purchaseCostMinor / 100, currency: item.currency, imageUrl: item.imageUrl ?? '', isAvailable: item.isAvailable, isPublished: item.isPublished, categoryVisible: !category.isVisible, dietaryTags: item.dietaryTags, sortOrder: item.sortOrder });
+              for (const item of linkedItems) await saveOwnerMenuItem(restaurantId, { id: item.id, categoryId: item.categoryId, name: item.name, description: item.description, price: item.priceMinor / 100, purchaseCost: item.purchaseCostMinor == null ? null : item.purchaseCostMinor / 100, currency: item.currency, imageUrl: item.imageUrl ?? '', isAvailable: item.isAvailable, isPublished: item.isPublished, categoryVisible: !category.isVisible, dietaryTags: item.dietaryTags, sortOrder: item.sortOrder, packagedProductId: item.packagedProductId, packagedStockPerMenuUnit: item.packagedStockPerMenuUnit ?? 1 });
             }, category.isVisible ? 'Category hidden from customer menu.' : 'Category published to customer menu.')}>{category.isVisible ? 'Hide' : 'Show'}</button><button disabled={busy || linkedItems.length > 0} title={linkedItems.length ? 'Move or delete the category items first.' : 'Delete empty category'} className="text-xs text-red-700 underline disabled:opacity-40" onClick={() => { if (linkedItems.length) return; if (window.confirm('Delete category “' + category.name + '”?')) void run(() => deleteOwnerCategory(restaurantId, category.id), 'Category deleted.'); }}>Delete</button></div>
           </div>
           {linkedItems.map(item => <div key={item.id} className="ml-3 mt-2 flex flex-wrap items-center justify-between gap-2 border-l-2 border-[#DCE7EF] py-1 pl-3">

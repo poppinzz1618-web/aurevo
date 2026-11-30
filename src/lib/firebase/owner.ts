@@ -1,7 +1,7 @@
 import { getToken } from 'firebase/app-check';
 import { ensureAppCheckInitialized } from './app';
 import {
-  collection, deleteDoc, doc, getDoc, getDocs, orderBy, query,
+  collection, deleteDoc, doc, getDoc, getDocs, limit, orderBy, query,
   serverTimestamp, setDoc, updateDoc, where, runTransaction, writeBatch,
 } from 'firebase/firestore';
 import { getFirebaseServices } from './app';
@@ -360,4 +360,19 @@ export async function consumePackagedStockFifo(restaurantId: string, productId: 
     }
     transaction.update(productRef, { stockQty: Number(product.stockQty) - quantity, updatedAt: serverTimestamp() });
   });
+}
+
+
+export interface PosAuditLogRecord {
+  id: string; action: string; entityType: string; entityId: string; actorUid: string; summary: string;
+  metadata?: Record<string, unknown>;
+  createdAt?: { toDate?: () => Date } | Date | string;
+}
+export async function loadPosAuditLogs(restaurantId: string): Promise<PosAuditLogRecord[]> {
+  const snap = await getDocs(query(
+    collection(dbForOwner(), 'restaurants/' + restaurantId + '/posAuditLogs'),
+    orderBy('createdAt', 'desc'),
+    limit(100)
+  ));
+  return snap.docs.map(item => item.data() as PosAuditLogRecord);
 }

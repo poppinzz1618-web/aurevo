@@ -1823,6 +1823,9 @@ export default {
           const packagedRestoreIds = Array.from(new Set(currentItems.filter(item => Number(item.quantity) > (desired.get(String(item.menuItemId)) ?? Number(item.quantity)) && typeof item.packagedProductId === 'string').map(item => String(item.packagedProductId))));
           const packagedRestoreSnaps = await Promise.all(packagedRestoreIds.map(id => tx.get(`restaurants/${restaurantId}/packagedProducts/${id}`)));
           const packagedRestoreById = new Map(packagedRestoreIds.map((id,index) => [id, packagedRestoreSnaps[index]]));
+          const packagedRestoreBatches = new Map<string, Array<{id:string;data:Record<string,unknown>;updateTime?:string}>>();
+          for (const productId of packagedRestoreIds) packagedRestoreBatches.set(productId, await tx.listCollection(`restaurants/${restaurantId}/packagedProducts/${productId}/batches`));
+          const packagedBatchRestoreQty = new Map<string, Map<string,number>>();
           const packagedRestores = new Map<string, number>();
           const beverageStockSnaps = await Promise.all(beverageLineIds.map(id => tx.get(`restaurants/${restaurantId}/beverages/${id}`)));
           const beveragePublicSnaps = await Promise.all(beverageLineIds.map(id => tx.get(`restaurants/${restaurantId}/beverageMenu/${id}`)));
@@ -1862,6 +1865,28 @@ export default {
               });
             }
             let nextItem: Record<string, unknown> = { ...item, quantity: newQty };
+            if (removed > 0 && typeof item.packagedProductId === 'string') {
+              const productId = item.packagedProductId;
+              const batchDocs = packagedRestoreBatches.get(productId) ?? [];
+              const allocations = Array.isArray(item.packagedCostAllocations) ? (item.packagedCostAllocations as Array<Record<string,unknown>>).map(a=>({batchId:String(a.batchId),quantity:Number(a.quantity),unitCostMinor:Number(a.unitCostMinor)})) : [];
+              if (batchDocs.length > 0 && allocations.length === 0) throw new ApiError(412,'failed-precondition','This packaged product order has no FIFO batch snapshot; manual stock reconciliation is required before cancellation.');
+              const retained = allocations.map(a=>({...a}));
+              let restoreRemaining = removed * Number(item.packagedStockPerMenuUnit || 1);
+              for (let index=retained.length-1; index>=0 && restoreRemaining>0; index--) {
+                const allocation=retained[index];
+                const restore=Math.min(restoreRemaining,allocation.quantity);
+                const batch=batchDocs.find(b=>b.id===allocation.batchId);
+                if(!batch) throw new ApiError(412,'failed-precondition',`Original packaged FIFO batch ${allocation.batchId} is missing.`);
+                batch.data={...batch.data,remainingQty:Number(batch.data.remainingQty||0)+restore};
+                allocation.quantity-=restore;
+                restoreRemaining-=restore;
+                const byBatch=packagedBatchRestoreQty.get(productId) ?? new Map<string,number>();
+                byBatch.set(batch.id,(byBatch.get(batch.id)||0)+restore);
+                packagedBatchRestoreQty.set(productId,byBatch);
+              }
+              if(restoreRemaining>0) throw new ApiError(412,'failed-precondition','Packaged FIFO allocations do not cover the cancelled quantity.');
+              nextItem={...nextItem,packagedCostAllocations:retained.filter(a=>a.quantity>0)};
+            }
             if (removed > 0 && item.itemType === 'beverage') {
               const stockPair = beverageStockById.get(itemId);
               const stockSnap = stockPair?.privateSnap;
@@ -1931,6 +1956,13 @@ export default {
             const productSnap = packagedRestoreById.get(productId)!;
             const productData = productSnap.data()!;
             tx.update(`restaurants/${restaurantId}/packagedProducts/${productId}`, { stockQty:Number(productData.stockQty)+quantity, updatedAt:SERVER_TS_MARKER }, productSnap.updateTime);
+          }
+          for (const [productId, quantities] of packagedBatchRestoreQty) {
+            const docs = packagedRestoreBatches.get(productId) ?? [];
+            for (const batch of docs) {
+              const add = quantities.get(batch.id) || 0;
+              if (add > 0) tx.update(`restaurants/${restaurantId}/packagedProducts/${productId}/batches/${batch.id}`, { remainingQty:Number(batch.data.remainingQty), updatedAt:SERVER_TS_MARKER }, batch.updateTime);
+            }
           }
           for (const stockUpdate of beverageStockUpdates) {
             tx.update(`restaurants/${restaurantId}/beverages/${stockUpdate.id}`, stockUpdate.data, stockUpdate.updateTime);

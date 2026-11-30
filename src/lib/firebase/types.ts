@@ -90,6 +90,9 @@ export interface MenuItem {
   priceMinor: number;
   /** Optional purchase cost per item in minor currency units; null means not configured. */
   purchaseCostMinor?: number | null;
+  /** Optional packaged SKU deducted when this menu item is ordered. */
+  packagedProductId?: string | null;
+  packagedStockPerMenuUnit?: number | null;
   currency: string;
   imageUrl: string | null;
   isAvailable: boolean;

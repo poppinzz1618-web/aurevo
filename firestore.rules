@@ -477,7 +477,24 @@ service cloud.firestore {
             && incoming().keys().hasAll(['id','restaurantId','productId','expiryDate','receivedQty','remainingQty','purchaseRateMinor','receivedAt','createdAt','updatedAt'])
             && incoming().keys().hasOnly(['id','restaurantId','productId','expiryDate','receivedQty','remainingQty','purchaseRateMinor','receivedAt','createdAt','updatedAt'])
             && incoming().id == batchId && incoming().restaurantId == restaurantId && incoming().productId == productId
-            && incoming().expiryDate is string && incoming().expiryDate.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}
+            && incoming().expiryDate is string && incoming().expiryDate.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$')
+            && incoming().receivedQty is int && incoming().receivedQty > 0 && incoming().receivedQty <= 1000000
+            && incoming().remainingQty == incoming().receivedQty
+            && incoming().purchaseRateMinor is int && incoming().purchaseRateMinor >= 0 && incoming().purchaseRateMinor <= 100000000
+            && incoming().receivedAt == request.time && incoming().createdAt == request.time && incoming().updatedAt == request.time;
+          allow update: if isValidId(restaurantId) && isValidId(productId) && isValidId(batchId)
+            && isActiveTenantOwner(restaurantId)
+            && incoming().id == existing().id && incoming().restaurantId == existing().restaurantId && incoming().productId == existing().productId
+            && incoming().expiryDate == existing().expiryDate && incoming().receivedQty == existing().receivedQty
+            && incoming().purchaseRateMinor == existing().purchaseRateMinor && incoming().receivedAt == existing().receivedAt
+            && incoming().remainingQty is int && incoming().remainingQty >= 0 && incoming().remainingQty <= existing().remainingQty
+            && incoming().updatedAt == request.time
+            && incoming().diff(existing()).affectedKeys().hasOnly(['remainingQty','updatedAt']);
+          allow delete: if isSuperAdmin();
+        }
+        allow delete: if isValidId(restaurantId) && isValidId(productId) && isSuperAdmin();
+      }
+
       match /categories/{categoryId} {
         allow get: if isValidId(restaurantId) && isValidId(categoryId) && (
           isSuperAdmin()

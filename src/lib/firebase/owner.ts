@@ -296,3 +296,16 @@ export async function loadDailySnackRecord(restaurantId: string, dayId: string):
   const snap = await getDoc(doc(dbForOwner(), 'restaurants/' + restaurantId + '/dailySnackDays/' + dayId));
   return snap.exists() ? snap.data() : null;
 }
+
+
+export interface PackagedProductRecord { id: string; restaurantId: string; barcode: string; name: string; brand: string; purchaseRateMinor: number; sellingPriceMinor: number; stockQty: number; minStock: number; createdAt?: unknown; updatedAt?: unknown; }
+export async function loadPackagedProducts(restaurantId: string): Promise<PackagedProductRecord[]> {
+  const snap = await getDocs(query(collection(dbForOwner(), 'restaurants/' + restaurantId + '/packagedProducts'), orderBy('name', 'asc')));
+  return snap.docs.map(item => item.data() as PackagedProductRecord);
+}
+export async function savePackagedProduct(restaurantId: string, product: Omit<PackagedProductRecord, 'restaurantId' | 'createdAt' | 'updatedAt'>): Promise<void> {
+  if (!/^[A-Za-z0-9_-]{3,64}$/.test(product.barcode.trim())) throw new Error('Barcode must be 3–64 letters or numbers.');
+  if (!product.name.trim() || !Number.isInteger(product.purchaseRateMinor) || !Number.isInteger(product.sellingPriceMinor) || !Number.isInteger(product.stockQty) || !Number.isInteger(product.minStock) || product.purchaseRateMinor < 0 || product.sellingPriceMinor < 0 || product.stockQty < 0 || product.minStock < 0) throw new Error('Enter valid product details and quantities.');
+  const db = dbForOwner(); const ref = doc(db, 'restaurants/' + restaurantId + '/packagedProducts/' + product.id); const old = await getDoc(ref);
+  await setDoc(ref, { ...product, barcode: product.barcode.trim(), name: product.name.trim(), brand: product.brand.trim(), restaurantId, ...(old.exists() ? {} : { createdAt: serverTimestamp() }), updatedAt: serverTimestamp() }, { merge: true });
+}

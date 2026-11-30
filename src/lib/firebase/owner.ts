@@ -287,3 +287,12 @@ export async function saveRestaurantFeatureModules(restaurantId: string, enabled
     restaurantId, enabledModules: unique, updatedAt: serverTimestamp(),
   }, { merge: true });
 }
+
+export async function saveDailySnackRecord(restaurantId: string, dayId: string, payload: Record<string, unknown>): Promise<void> {
+  if (!/^\\d{4}-\\d{2}-\\d{2}$/.test(dayId)) throw new Error('Invalid business date.');
+  await setDoc(doc(dbForOwner(), 'restaurants/' + restaurantId + '/dailySnackDays/' + dayId), { restaurantId, date: dayId, ...payload, updatedAt: serverTimestamp() }, { merge: true });
+}
+export async function loadDailySnackRecord(restaurantId: string, dayId: string): Promise<Record<string, unknown> | null> {
+  const snap = await getDoc(doc(dbForOwner(), 'restaurants/' + restaurantId + '/dailySnackDays/' + dayId));
+  return snap.exists() ? snap.data() : null;
+}

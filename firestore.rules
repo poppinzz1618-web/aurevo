@@ -430,7 +430,21 @@ service cloud.firestore {
         allow delete: if isValidId(restaurantId) && settingId == 'current' && isSuperAdmin();
       }
 
-      // Menu Categories
+      // Daily snack production and closing records are private to each tenant.
+      match /dailySnackDays/{dayId} {
+        allow get, list: if isValidId(restaurantId) && (isSuperAdmin() || isActiveTenantOwner(restaurantId));
+        allow create, update: if isValidId(restaurantId) && isActiveTenantOwner(restaurantId)
+          && dayId.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$')
+          && incoming().keys().hasAll(['restaurantId', 'date', 'entries', 'updatedAt'])
+          && incoming().keys().hasOnly(['restaurantId', 'date', 'entries', 'updatedAt'])
+          && incoming().restaurantId == restaurantId
+          && incoming().date == dayId
+          && incoming().entries is list && incoming().entries.size() <= 100
+          && incoming().updatedAt == request.time;
+        allow delete: if isSuperAdmin();
+      }
+
+            // Menu Categories
       match /categories/{categoryId} {
         allow get: if isValidId(restaurantId) && isValidId(categoryId) && (
           isSuperAdmin()

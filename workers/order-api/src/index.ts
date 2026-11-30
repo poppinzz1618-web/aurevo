@@ -693,6 +693,28 @@ class RestTxSession {
     private readonly txToken: string
   ) {}
 
+  async listCollection(relPath: string): Promise<Array<{ id:string; data:Record<string,unknown>; updateTime?:string }>> {
+    const all: Array<{ id:string; data:Record<string,unknown>; updateTime?:string }> = [];
+    let pageToken = '';
+    for (let page = 0; page < 20; page += 1) {
+      const query = new URLSearchParams({ pageSize:'100', transaction:this.txToken });
+      if (pageToken) query.set('pageToken', pageToken);
+      const res = await fetch(`${this.apiBase}/${relPath}?${query.toString()}`, {
+        headers:{ Authorization:`Bearer ${this.accessToken}` },
+      });
+      if (!res.ok) throw new ApiError(502,'unavailable',`Unable to list ${relPath} in transaction.`);
+      const payload = await res.json() as { documents?:Array<{name:string;updateTime?:string;fields?:Record<string,FirestoreValue>}>; nextPageToken?:string };
+      for (const document of payload.documents ?? []) {
+        const data:Record<string,unknown> = {};
+        for (const [key,value] of Object.entries(document.fields ?? {})) data[key] = decodeValue(value);
+        all.push({ id:document.name.split('/').pop() || '', data, updateTime:document.updateTime });
+      }
+      pageToken = payload.nextPageToken || '';
+      if (!pageToken) break;
+    }
+    return all;
+  }
+
   async get(relPath: string): Promise<{
     id: string;
     exists: boolean;
@@ -1404,7 +1426,7 @@ export default {
           }
 
           const uniqueLineKeys = Array.from(new Set(normalizedItems.map(i => i.itemType + ':' + i.menuItemId)));
-          const itemMap = new Map<string, { name:string; priceMinor:number; purchaseCostMinor:number|null; categoryId:string; currency:string; itemType:'menu'|'beverage'; beverageData?:Record<string,unknown>; beverageUpdateTime?:string; publicBeverageUpdateTime?:string }>();
+          const itemMap = new Map<string, { name:string; priceMinor:number; purchaseCostMinor:number|null; categoryId:string; currency:string; itemType:'menu'|'beverage'; beverageData?:Record<string,unknown>; beverageUpdateTime?:string; publicBeverageUpdateTime?:string; packagedProductId?:string; packagedStockPerMenuUnit?:number; packagedProductData?:Record<string,unknown>; packagedProductUpdateTime?:string }>();
           const uniqueCategoryIds = new Set<string>();
           for (const key of uniqueLineKeys) {
             const separator = key.indexOf(':');
@@ -1439,7 +1461,19 @@ export default {
             if (typeof data.categoryId !== 'string' || !SAFE_ID_REGEX.test(data.categoryId) || typeof data.name !== 'string' || !data.name.trim() || typeof data.priceMinor !== 'number' || !Number.isInteger(data.priceMinor) || data.priceMinor < 0 || data.priceMinor > MAX_PRICE_MINOR || data.currency !== restaurantCurrency) throw new ApiError(412, 'failed-precondition', `Menu item ${itemId} has invalid catalogue data.`);
             if (data.purchaseCostMinor !== undefined && data.purchaseCostMinor !== null && (!Number.isInteger(data.purchaseCostMinor) || Number(data.purchaseCostMinor) < 0 || Number(data.purchaseCostMinor) > MAX_PRICE_MINOR)) throw new ApiError(412, 'failed-precondition', `Menu item ${itemId} has an invalid purchase cost.`);
             uniqueCategoryIds.add(data.categoryId);
-            itemMap.set(key, { name:data.name.trim(), priceMinor:Number(data.priceMinor), purchaseCostMinor:typeof data.purchaseCostMinor==='number'?data.purchaseCostMinor:null, categoryId:data.categoryId, currency:data.currency, itemType:'menu' });
+            const packagedProductId = typeof data.packagedProductId === 'string' && data.packagedProductId.trim() ? data.packagedProductId.trim() : undefined;
+            const packagedStockPerMenuUnit = data.packagedStockPerMenuUnit === undefined ? 1 : Number(data.packagedStockPerMenuUnit);
+            if (packagedProductId && (!SAFE_ID_REGEX.test(packagedProductId) || !Number.isInteger(packagedStockPerMenuUnit) || packagedStockPerMenuUnit < 1 || packagedStockPerMenuUnit > 99)) throw new ApiError(412, 'failed-precondition', `Menu item ${itemId} has invalid packaged-stock mapping.`);
+            let packagedProductData: Record<string,unknown> | undefined;
+            let packagedProductUpdateTime: string | undefined;
+            if (packagedProductId) {
+              const packagedSnap = await tx.get(`restaurants/${restaurantId}/packagedProducts/${packagedProductId}`);
+              if (!packagedSnap.exists) throw new ApiError(412, 'failed-precondition', `Mapped packaged product for ${data.name} is missing.`);
+              packagedProductData = packagedSnap.data()!;
+              packagedProductUpdateTime = packagedSnap.updateTime;
+              if (packagedProductData.restaurantId !== restaurantId || !Number.isInteger(packagedProductData.stockQty) || Number(packagedProductData.stockQty) < 0) throw new ApiError(412, 'failed-precondition', `Mapped packaged product for ${data.name} has invalid stock data.`);
+            }
+            itemMap.set(key, { name:data.name.trim(), priceMinor:Number(data.priceMinor), purchaseCostMinor:typeof data.purchaseCostMinor==='number'?data.purchaseCostMinor:null, categoryId:data.categoryId, currency:data.currency, itemType:'menu', packagedProductId, packagedStockPerMenuUnit, packagedProductData, packagedProductUpdateTime });
           }
 
           const categoryIds = Array.from(uniqueCategoryIds);
@@ -1447,6 +1481,12 @@ export default {
           for (let i=0;i<categoryIds.length;i++) {
             const catData = categorySnaps[i].data() ?? {};
             if (!categorySnaps[i].exists || catData.restaurantId !== restaurantId || catData.isVisible !== true) throw new ApiError(412, 'failed-precondition', `Parent category "${categoryIds[i]}" is hidden or missing.`);
+          }
+
+          const packagedBatchState = new Map<string, Array<{id:string; data:Record<string,unknown>; updateTime?:string}>>();
+          const packagedIds = Array.from(new Set(Array.from(itemMap.values()).map(item => item.packagedProductId).filter((id): id is string => Boolean(id))));
+          for (const productId of packagedIds) {
+            packagedBatchState.set(productId, await tx.listCollection(`restaurants/${restaurantId}/packagedProducts/${productId}/batches`));
           }
 
           const nowMs = Date.now();
@@ -1467,6 +1507,7 @@ export default {
           }
 
           let subtotalMinor = 0;
+          const packagedDeductions = new Map<string, { quantity:number; data:Record<string,unknown>; updateTime?:string }>();
           const verifiedItems = normalizedItems.map((entry) => {
             const catItem = itemMap.get(entry.itemType + ':' + entry.menuItemId)!;
             subtotalMinor += catItem.priceMinor * entry.quantity;
@@ -1499,15 +1540,60 @@ export default {
               },String(catItem.publicBeverageUpdateTime||''));
               catItem.beverageData={...original,batches:nextBatches,stockAvailable:nextStock};
             }
+            let packagedCostAllocations: Array<{batchId:string;quantity:number;unitCostMinor:number}> | undefined;
+            if (catItem.packagedProductId) {
+              const batches = packagedBatchState.get(catItem.packagedProductId) ?? [];
+              const totalBatchStock = batches.reduce((sum,batch)=>sum+Math.max(0,Number(batch.data.remainingQty||0)),0);
+              const required = entry.quantity * Number(catItem.packagedStockPerMenuUnit || 1);
+              if (batches.length > 0) {
+                if (totalBatchStock < required) throw new ApiError(412,'failed-precondition',`${catItem.name} has only ${totalBatchStock} batch unit(s) available; reconcile opening stock before ordering.`);
+                packagedCostAllocations = [];
+                let need = required;
+                const ordered = [...batches].sort((a,b)=>String(a.data.expiryDate||'9999-12-31').localeCompare(String(b.data.expiryDate||'9999-12-31')) || a.id.localeCompare(b.id));
+                for (const batch of ordered) {
+                  if (need <= 0) break;
+                  const remaining = Math.max(0,Number(batch.data.remainingQty||0));
+                  if (!remaining) continue;
+                  const take = Math.min(need,remaining);
+                  need -= take;
+                  const rate = Number(batch.data.purchaseRateMinor ?? catItem.packagedProductData?.purchaseRateMinor ?? 0);
+                  packagedCostAllocations.push({batchId:batch.id,quantity:take,unitCostMinor:rate});
+                  batch.data = {...batch.data,remainingQty:remaining-take};
+                }
+              }
+            }
             return {
               menuItemId: entry.menuItemId, ...(entry.itemType === 'beverage' ? { itemType: 'beverage' } : {}),
+              ...(catItem.packagedProductId ? { packagedProductId:catItem.packagedProductId, packagedStockPerMenuUnit:catItem.packagedStockPerMenuUnit } : {}),
               categoryId: catItem.categoryId, name: catItem.name,
               unitPriceMinor: catItem.priceMinor, unitCostMinor,
               ...(costTotalMinor !== undefined ? { costTotalMinor } : {}),
               ...(costAllocations ? { costAllocations } : {}),
+              ...(packagedCostAllocations ? { packagedCostAllocations } : {}),
               quantity: entry.quantity, ...(entry.notes !== undefined ? { notes: entry.notes } : {}),
             };
           });
+          for (const entry of normalizedItems) {
+            const catItem = itemMap.get(entry.itemType + ':' + entry.menuItemId)!;
+            if (!catItem.packagedProductId || !catItem.packagedProductData) continue;
+            const current = packagedDeductions.get(catItem.packagedProductId) ?? { quantity:0, data:catItem.packagedProductData, updateTime:catItem.packagedProductUpdateTime };
+            current.quantity += entry.quantity * Number(catItem.packagedStockPerMenuUnit || 1);
+            packagedDeductions.set(catItem.packagedProductId, current);
+          }
+          for (const [productId, batches] of packagedBatchState) {
+            for (const batch of batches) {
+              const originalQty = Number(batch.data.receivedQty || 0);
+              const remainingQty = Number(batch.data.remainingQty || 0);
+              if (remainingQty < originalQty) {
+                tx.update(`restaurants/${restaurantId}/packagedProducts/${productId}/batches/${batch.id}`, { remainingQty, updatedAt:SERVER_TS_MARKER }, batch.updateTime);
+              }
+            }
+          }
+          for (const [productId, deduction] of packagedDeductions) {
+            const available = Number(deduction.data.stockQty);
+            if (available < deduction.quantity) throw new ApiError(412, 'failed-precondition', `${String(deduction.data.name || productId)} has only ${available} unit(s) remaining.`);
+            tx.update(`restaurants/${restaurantId}/packagedProducts/${productId}`, { stockQty:available-deduction.quantity, updatedAt:SERVER_TS_MARKER }, deduction.updateTime);
+          }
 
           if (
             !Number.isSafeInteger(subtotalMinor) ||
@@ -1734,6 +1820,13 @@ export default {
           let cancelledMinor = 0;
           const newlyCancelled: Array<Record<string, unknown>> = [];
           const beverageLineIds = currentItems.filter(item => item.itemType === 'beverage' && Number(item.quantity) > (desired.get(String(item.menuItemId)) ?? Number(item.quantity))).map(item => String(item.menuItemId));
+          const packagedRestoreIds = Array.from(new Set(currentItems.filter(item => Number(item.quantity) > (desired.get(String(item.menuItemId)) ?? Number(item.quantity)) && typeof item.packagedProductId === 'string').map(item => String(item.packagedProductId))));
+          const packagedRestoreSnaps = await Promise.all(packagedRestoreIds.map(id => tx.get(`restaurants/${restaurantId}/packagedProducts/${id}`)));
+          const packagedRestoreById = new Map(packagedRestoreIds.map((id,index) => [id, packagedRestoreSnaps[index]]));
+          const packagedRestoreBatches = new Map<string, Array<{id:string;data:Record<string,unknown>;updateTime?:string}>>();
+          for (const productId of packagedRestoreIds) packagedRestoreBatches.set(productId, await tx.listCollection(`restaurants/${restaurantId}/packagedProducts/${productId}/batches`));
+          const packagedBatchRestoreQty = new Map<string, Map<string,number>>();
+          const packagedRestores = new Map<string, number>();
           const beverageStockSnaps = await Promise.all(beverageLineIds.map(id => tx.get(`restaurants/${restaurantId}/beverages/${id}`)));
           const beveragePublicSnaps = await Promise.all(beverageLineIds.map(id => tx.get(`restaurants/${restaurantId}/beverageMenu/${id}`)));
           const beverageStockById = new Map(beverageLineIds.map((id,index) => [id, { privateSnap:beverageStockSnaps[index], publicSnap:beveragePublicSnaps[index] }]));
@@ -1748,6 +1841,15 @@ export default {
             }
             if (newQty > oldQty) throw new ApiError(400, 'invalid-argument', 'An existing order quantity cannot be increased during cancellation.');
             const removed = oldQty - newQty;
+            if (removed > 0 && typeof item.packagedProductId === 'string') {
+              const productId = item.packagedProductId;
+              const productSnap = packagedRestoreById.get(productId);
+              if (!productSnap?.exists) throw new ApiError(412, 'failed-precondition', `Packaged stock record ${productId} is missing; cancellation cannot safely restore stock.`);
+              const productData = productSnap.data()!;
+              const perUnit = Number(item.packagedStockPerMenuUnit || 1);
+              if (!Number.isInteger(perUnit) || perUnit < 1 || productData.restaurantId !== restaurantId || !Number.isInteger(productData.stockQty) || Number(productData.stockQty) < 0) throw new ApiError(412, 'failed-precondition', 'Packaged stock mapping is invalid; cancellation cannot safely restore stock.');
+              packagedRestores.set(productId, (packagedRestores.get(productId) || 0) + removed * perUnit);
+            }
             if (removed > 0) {
               const amountMinor = removed * unitPrice;
               cancelledMinor += amountMinor;
@@ -1763,6 +1865,28 @@ export default {
               });
             }
             let nextItem: Record<string, unknown> = { ...item, quantity: newQty };
+            if (removed > 0 && typeof item.packagedProductId === 'string') {
+              const productId = item.packagedProductId;
+              const batchDocs = packagedRestoreBatches.get(productId) ?? [];
+              const allocations = Array.isArray(item.packagedCostAllocations) ? (item.packagedCostAllocations as Array<Record<string,unknown>>).map(a=>({batchId:String(a.batchId),quantity:Number(a.quantity),unitCostMinor:Number(a.unitCostMinor)})) : [];
+              if (batchDocs.length > 0 && allocations.length === 0) throw new ApiError(412,'failed-precondition','This packaged product order has no FIFO batch snapshot; manual stock reconciliation is required before cancellation.');
+              const retained = allocations.map(a=>({...a}));
+              let restoreRemaining = removed * Number(item.packagedStockPerMenuUnit || 1);
+              for (let index=retained.length-1; index>=0 && restoreRemaining>0; index--) {
+                const allocation=retained[index];
+                const restore=Math.min(restoreRemaining,allocation.quantity);
+                const batch=batchDocs.find(b=>b.id===allocation.batchId);
+                if(!batch) throw new ApiError(412,'failed-precondition',`Original packaged FIFO batch ${allocation.batchId} is missing.`);
+                batch.data={...batch.data,remainingQty:Number(batch.data.remainingQty||0)+restore};
+                allocation.quantity-=restore;
+                restoreRemaining-=restore;
+                const byBatch=packagedBatchRestoreQty.get(productId) ?? new Map<string,number>();
+                byBatch.set(batch.id,(byBatch.get(batch.id)||0)+restore);
+                packagedBatchRestoreQty.set(productId,byBatch);
+              }
+              if(restoreRemaining>0) throw new ApiError(412,'failed-precondition','Packaged FIFO allocations do not cover the cancelled quantity.');
+              nextItem={...nextItem,packagedCostAllocations:retained.filter(a=>a.quantity>0)};
+            }
             if (removed > 0 && item.itemType === 'beverage') {
               const stockPair = beverageStockById.get(itemId);
               const stockSnap = stockPair?.privateSnap;
@@ -1828,6 +1952,18 @@ export default {
             activeOrderCount: Math.max(0, Number(session.activeOrderCount || 0) - (allCancelled ? 1 : 0)),
             updatedAt: SERVER_TS_MARKER,
           };
+          for (const [productId, quantity] of packagedRestores) {
+            const productSnap = packagedRestoreById.get(productId)!;
+            const productData = productSnap.data()!;
+            tx.update(`restaurants/${restaurantId}/packagedProducts/${productId}`, { stockQty:Number(productData.stockQty)+quantity, updatedAt:SERVER_TS_MARKER }, productSnap.updateTime);
+          }
+          for (const [productId, quantities] of packagedBatchRestoreQty) {
+            const docs = packagedRestoreBatches.get(productId) ?? [];
+            for (const batch of docs) {
+              const add = quantities.get(batch.id) || 0;
+              if (add > 0) tx.update(`restaurants/${restaurantId}/packagedProducts/${productId}/batches/${batch.id}`, { remainingQty:Number(batch.data.remainingQty), updatedAt:SERVER_TS_MARKER }, batch.updateTime);
+            }
+          }
           for (const stockUpdate of beverageStockUpdates) {
             tx.update(`restaurants/${restaurantId}/beverages/${stockUpdate.id}`, stockUpdate.data, stockUpdate.updateTime);
             tx.update(`restaurants/${restaurantId}/beverageMenu/${stockUpdate.id}`, { isAvailable:stockUpdate.data.isAvailable, updatedAt:SERVER_TS_MARKER }, stockUpdate.publicUpdateTime);

@@ -132,15 +132,19 @@ export function SmartPosPanel({ restaurantId, restaurantName }: { restaurantId: 
         discountReason: discountReason.trim() || undefined,
       });
       setBillToPrint(generated.bill);
-    }, 'Consolidated bill generated. Print it, then confirm successful printing to release the table.');
+    }, 'Consolidated bill generated. Print the final bill to release the table.');
   }
 
-  async function confirmPrinted() {
+  async function printAndRelease() {
     if (!billToPrint) return;
+    const bill = billToPrint;
     await run(async () => {
-      await callOwnerPosApi(restaurantId, '/pos/bills/printed', { billId: billToPrint.id });
+      // The owner's Print action is the checkout trigger. The API atomically
+      // records the print event and releases the table; payment stays outside AUREVO.
+      printableBill(bill, restaurantName);
+      await callOwnerPosApi(restaurantId, '/pos/bills/printed', { billId: bill.id });
       setBillToPrint(null); setDiscountType('none'); setDiscountValue('0'); setDiscountReason('');
-    }, 'Bill print recorded. Table released and available for the next customer.');
+    }, 'Final bill sent to the print dialog. Table released and available for the next customer.');
   }
 
   if (loading && !workspace) return <div className={panel}>Loading live table sessions…</div>;
@@ -160,8 +164,8 @@ export function SmartPosPanel({ restaurantId, restaurantName }: { restaurantId: 
     {notice && <div role="status" className="rounded-lg border border-emerald-200 bg-emerald-50 p-3 text-sm text-emerald-800">{notice}</div>}
     {billToPrint && <div className={panel+' space-y-3 border-[#007E6B]'}>
       <div className="flex flex-wrap items-center justify-between gap-2"><div><p className="text-xs font-semibold text-[#007E6B]">FINAL BILL READY</p><h3 className="text-lg font-bold">{String(billToPrint.billNumber ?? '')} · Table {String(billToPrint.tableNumber ?? '')}</h3></div><p className="text-xl font-bold">{money(Number(billToPrint.totalMinor ?? 0),billToPrint.currency)}</p></div>
-      <p className="text-sm text-[#617488]">Print the consolidated bill using the device print dialog or connected Bluetooth/LAN receipt printer. After the printer finishes, confirm below. AUREVO releases the table only after this confirmation.</p>
-      <div className="flex flex-wrap gap-2"><button className={button} onClick={() => { try { printableBill(billToPrint, restaurantName); } catch(e) { setError(e instanceof Error ? e.message : 'Unable to open print dialog.'); } }}>Print bill</button><button className="min-h-[42px] rounded-lg border px-4 py-2 text-sm font-semibold" disabled={busy} onClick={() => void confirmPrinted()}>Confirm successful print & release table</button></div>
+      <p className="text-sm text-[#617488]">Press Print bill & release table to open the 80mm print dialog and immediately mark the table Available. Payment is handled separately; KOT printing never releases a table.</p>
+      <div className="flex flex-wrap gap-2"><button className={button} disabled={busy} onClick={() => void printAndRelease()}>Print bill & release table</button></div>
     </div>}
     <section className={panel+' space-y-4'}>
       <div><h3 className="font-semibold text-[#071D35]">Separate printer profiles</h3><p className="mt-1 text-xs text-[#617488]">Kitchen KOT and cashier final bill have independent settings. Preferences are saved on this device for this restaurant.</p></div>

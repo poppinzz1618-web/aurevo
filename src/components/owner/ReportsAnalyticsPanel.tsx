@@ -3,7 +3,7 @@ import type { MenuCategory, MenuItem, Order } from '../../lib/firebase/types';
 
 type Period = 'today' | 'yesterday' | 'week' | 'month' | 'custom' | 'all';
 type CancellationFilter = 'all' | 'with' | 'without';
-interface Props { orders: Order[]; categories: MenuCategory[]; menuItems: MenuItem[]; currency: string; }
+interface Props { orders: Order[]; categories: MenuCategory[]; menuItems: MenuItem[]; currency: string; timezone?: string; }
 interface ItemTotals {
   id: string; name: string; categoryId: string; ordered: number; cancelled: number; net: number;
   grossMinor: number; cancelledMinor: number; netMinor: number; purchaseCostMinor: number; grossProfitMinor: number; costKnownUnits: number; costUnknownUnits: number;
@@ -11,23 +11,23 @@ interface ItemTotals {
   reasons: Map<string, { units: number; amountMinor: number }>;
   days: Map<string, { orderIds: Set<string>; netMinor: number }>;
 }
-const dateKey = (value: unknown) => {
+const dateKey = (value: unknown, timezone: string) => {
   if (!value) return '';
   const date = typeof (value as {toDate?:()=>Date}).toDate === 'function'
     ? (value as {toDate:()=>Date}).toDate()
     : new Date(value as string | number | Date);
   if (Number.isNaN(date.getTime())) return '';
-  return new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Kolkata', year: 'numeric', month: '2-digit', day: '2-digit' }).format(date);
+  return new Intl.DateTimeFormat('en-CA', { timeZone: timezone, year: 'numeric', month: '2-digit', day: '2-digit' }).format(date);
 };
-const todayKey = () => dateKey(new Date());
+const todayKey = (timezone: string) => dateKey(new Date(), timezone);
 const money = (minor:number,currency:string) => new Intl.NumberFormat('en-IN',{style:'currency',currency}).format(minor/100);
 const shiftDay = (key:string,days:number) => { const d=new Date(key+'T00:00:00Z'); d.setUTCDate(d.getUTCDate()+days); return d.toISOString().slice(0,10); };
 const fieldClass = 'min-h-[42px] rounded-lg border border-[#D7E0E8] bg-white px-3 py-2 text-sm text-[#071D35]';
 
-export function ReportsAnalyticsPanel({ orders, categories, menuItems, currency }: Props) {
+export function ReportsAnalyticsPanel({ orders, categories, menuItems, currency, timezone = 'Asia/Kolkata' }: Props) {
   const [period,setPeriod] = useState<Period>('today');
-  const [from,setFrom] = useState(todayKey());
-  const [to,setTo] = useState(todayKey());
+  const [from,setFrom] = useState(todayKey(timezone));
+  const [to,setTo] = useState(todayKey(timezone));
   const [categoryId,setCategoryId] = useState('all');
   const [itemId,setItemId] = useState('all');
   const [minQty,setMinQty] = useState('');
@@ -36,20 +36,20 @@ export function ReportsAnalyticsPanel({ orders, categories, menuItems, currency 
   const categoryById = useMemo(()=>new Map(categories.map(c=>[c.id,c.name])),[categories]);
   const menuById = useMemo(()=>new Map(menuItems.map(i=>[i.id,i])),[menuItems]);
   const bounds = useMemo(()=>{
-    const today=todayKey();
+    const today=todayKey(timezone);
     if(period==='today') return {from:today,to:today};
     if(period==='yesterday') { const yesterday=shiftDay(today,-1); return {from:yesterday,to:yesterday}; }
     if(period==='week') { const weekday=new Date(today+'T00:00:00Z').getUTCDay(); return {from:shiftDay(today,-((weekday+6)%7)),to:today}; }
     if(period==='month') return {from:today.slice(0,7)+'-01',to:today};
     if(period==='custom') return {from,to};
     return {from:'0000-01-01',to:'9999-12-31'};
-  },[period,from,to]);
-  const dateFilteredOrders = useMemo(()=>orders.filter(o=>{const key=dateKey(o.createdAt);return key && key>=bounds.from && key<=bounds.to;}),[orders,bounds]);
+  },[period,from,to,timezone]);
+  const dateFilteredOrders = useMemo(()=>orders.filter(o=>{const key=dateKey(o.createdAt,timezone);return key && key>=bounds.from && key<=bounds.to;}),[orders,bounds,timezone]);
   const categoryItems = useMemo(()=>categoryId==='all'?menuItems:menuItems.filter(item=>item.categoryId===categoryId),[categoryId,menuItems]);
   const report = useMemo(()=>{
     const rows=new Map<string,ItemTotals>();
     for(const order of dateFilteredOrders){
-      const day=dateKey(order.createdAt);
+      const day=dateKey(order.createdAt,timezone);
       const original=order.originalItems?.length?order.originalItems:order.items;
       const cancellations=order.itemCancellations??[];
       const cancelledById=new Map<string,{qty:number;amount:number;reasons:Array<{reason:string;qty:number;amount:number}>}>();
@@ -160,14 +160,14 @@ export function ReportsAnalyticsPanel({ orders, categories, menuItems, currency 
     };
   },[dateFilteredOrders,menuById,categoryId,itemId,cancellation,minQty,maxQty]);
   const clearFilters=()=>{
-    setPeriod('today');setFrom(todayKey());setTo(todayKey());setCategoryId('all');setItemId('all');
+    setPeriod('today');setFrom(todayKey(timezone));setTo(todayKey(timezone));setCategoryId('all');setItemId('all');
     setMinQty('');setMaxQty('');setCancellation('all');
   };
   const periodLabel=period==='today'?'Today':period==='yesterday'?'Yesterday':period==='week'?'This week':period==='month'?'This month':period==='custom'?'Custom date range':'All time';
   return <section className="space-y-4">
     <div className="rounded-xl border border-[#E2E8F0] bg-white p-4 shadow-sm space-y-4">
       <div className="flex flex-wrap items-start justify-between gap-3">
-        <div><h2 className="font-semibold text-[#071D35]">Reports & Analytics</h2><p className="text-xs text-[#617488]">Live order data · Category-wise and item-wise performance · India Standard Time</p></div>
+        <div><h2 className="font-semibold text-[#071D35]">Reports & Analytics</h2><p className="text-xs text-[#617488]">Live order data · Category-wise and item-wise performance · {timezone}</p></div>
         <button type="button" onClick={clearFilters} className="min-h-[40px] rounded-lg border border-[#D7E0E8] px-3 py-2 text-xs font-semibold text-[#3D5268] hover:bg-[#F7F9FB]">Clear All Filters</button>
       </div>
       <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">

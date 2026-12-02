@@ -25,12 +25,16 @@ function escapePrintText(value: unknown): string {
   })[character] ?? character);
 }
 
-function printableBill(bill: PosBill, restaurantName: string) {
+function printableBill(bill: PosBill, restaurant: { name: string; legalName?: string; logoUrl?: string | null; address?: string; phone?: string; gstin?: string; fssaiLicenseNumber?: string }) {
   const rows = (bill.lineItems ?? []).map(line => `<tr><td class="item">${escapePrintText(line.name)}</td><td class="qty">${Number(line.quantity ?? 0)}</td><td class="rate">${money(Number(line.unitPriceMinor ?? 0), bill.currency)}</td><td class="amount">${money(Number(line.amountMinor ?? Number(line.unitPriceMinor ?? 0) * Number(line.quantity ?? 0)), bill.currency)}</td></tr>`).join('');
+  const identity = restaurant.legalName?.trim() || restaurant.name;
+  const logo = restaurant.logoUrl?.trim() ? `<img class="logo" src="${escapePrintText(restaurant.logoUrl)}" alt="${escapePrintText(restaurant.name)} logo">` : '';
+  const contact = [restaurant.address?.trim(), restaurant.phone?.trim()].filter(Boolean).map(escapePrintText).join(' · ');
+  const compliance = [restaurant.gstin?.trim() ? `GSTIN: ${escapePrintText(restaurant.gstin.trim().toUpperCase())}` : '', restaurant.fssaiLicenseNumber?.trim() ? `FSSAI: ${escapePrintText(restaurant.fssaiLicenseNumber.trim())}` : ''].filter(Boolean).join('<br>');
   const html = `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${escapePrintText(bill.billNumber)}</title><style>
     *{box-sizing:border-box}html,body{width:80mm;margin:0;padding:0;background:#fff;color:#000}
     body{font:11px/1.35 Arial,sans-serif;padding:4mm 3mm}
-    h1{text-align:center;font-size:16px;line-height:1.2;margin:0 0 5px;overflow-wrap:anywhere}
+    .logo{display:block;max-width:34mm;max-height:18mm;object-fit:contain;margin:0 auto 5px}h1{text-align:center;font-size:16px;line-height:1.2;margin:0 0 5px;overflow-wrap:anywhere}
     p{text-align:center;margin:3px 0}.subtitle{font-size:11px;font-weight:bold;letter-spacing:.5px}
     .meta{font-size:10px;margin:7px 0}.rule{border:0;border-top:1px dashed #333;margin:7px 0}
     table{width:100%;border-collapse:collapse;table-layout:fixed;margin:7px 0}
@@ -39,7 +43,7 @@ function printableBill(bill: PosBill, restaurantName: string) {
     .totals{font-size:10px;margin-top:8px}.total{font-size:15px;font-weight:bold;text-align:right;margin-top:8px}
     .thanks{text-align:center;font-size:10px;margin-top:12px}
     @media print{@page{size:80mm auto;margin:0}html,body{width:80mm!important;margin:0!important;padding:0!important}body{padding:4mm 3mm!important}}
-  </style></head><body><h1>${escapePrintText(restaurantName)}</h1><p class="subtitle">FINAL TABLE BILL</p><p>${escapePrintText(bill.billNumber)}</p><hr class="rule"><div class="meta">Table: <b>${escapePrintText(bill.tableNumber)}</b><br>Generated: ${escapePrintText(dateLabel(bill.createdAt))}</div><hr class="rule"><table><thead><tr><th class="item">Item</th><th class="qty">Qty</th><th class="rate">Rate</th><th class="amount">Amount</th></tr></thead><tbody>${rows}</tbody></table><hr class="rule"><div class="totals">Subtotal: ${money(Number(bill.subtotalMinor ?? 0), bill.currency)}<br>Discount: ${money(Number(bill.discountMinor ?? 0), bill.currency)}<br>Service charge: ${money(Number(bill.serviceChargeMinor ?? 0), bill.currency)}<br>Tax: ${money(Number(bill.taxMinor ?? 0), bill.currency)}<br>Round off: ${money(Number(bill.roundOffMinor ?? 0), bill.currency)}</div><div class="total">TOTAL: ${money(bill.totalMinor, bill.currency)}</div><hr class="rule"><p class="thanks">Thank you. Please pay at the counter.</p><script>window.onload=()=>window.print()<\/script></body></html>`;
+  </style></head><body>${logo}<h1>${escapePrintText(identity)}</h1>${contact ? `<p>${contact}</p>` : ''}${compliance ? `<p class="meta">${compliance}</p>` : ''}<p class="subtitle">FINAL TABLE BILL</p><p>${escapePrintText(bill.billNumber)}</p><hr class="rule"><div class="meta">Table: <b>${escapePrintText(bill.tableNumber)}</b><br>Generated: ${escapePrintText(dateLabel(bill.createdAt))}</div><hr class="rule"><table><thead><tr><th class="item">Item</th><th class="qty">Qty</th><th class="rate">Rate</th><th class="amount">Amount</th></tr></thead><tbody>${rows}</tbody></table><hr class="rule"><div class="totals">Subtotal: ${money(Number(bill.subtotalMinor ?? 0), bill.currency)}<br>Discount: ${money(Number(bill.discountMinor ?? 0), bill.currency)}<br>Service charge: ${money(Number(bill.serviceChargeMinor ?? 0), bill.currency)}<br>Tax: ${money(Number(bill.taxMinor ?? 0), bill.currency)}<br>Round off: ${money(Number(bill.roundOffMinor ?? 0), bill.currency)}</div><div class="total">TOTAL: ${money(bill.totalMinor, bill.currency)}</div><hr class="rule"><p class="thanks">Thank you. Please pay at the counter.</p><script>window.onload=()=>window.print()<\/script></body></html>`;
   const popup = window.open('', '_blank', 'width=420,height=800');
   if (!popup) throw new Error('Allow pop-ups for AUREVO to print the bill.');
   popup.document.open(); popup.document.write(html); popup.document.close();
@@ -54,7 +58,7 @@ function printableKot(order: OwnerPosWorkspace['orders'][number], restaurantName
   popup.document.open(); popup.document.write(html); popup.document.close();
 }
 
-export function SmartPosPanel({ restaurantId, restaurantName }: { restaurantId: string; restaurantName: string }) {
+export function SmartPosPanel({ restaurantId, restaurantName, restaurantLegalName, restaurantLogoUrl, restaurantAddress, restaurantPhone, restaurantGstin, restaurantFssaiLicenseNumber }: { restaurantId: string; restaurantName: string; restaurantLegalName?: string; restaurantLogoUrl?: string | null; restaurantAddress?: string; restaurantPhone?: string; restaurantGstin?: string; restaurantFssaiLicenseNumber?: string }) {
   const [workspace, setWorkspace] = useState<OwnerPosWorkspace | null>(null);
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
@@ -141,7 +145,7 @@ export function SmartPosPanel({ restaurantId, restaurantName }: { restaurantId: 
     await run(async () => {
       // The owner's Print action is the checkout trigger. The API atomically
       // records the print event and releases the table; payment stays outside AUREVO.
-      printableBill(bill, restaurantName);
+      printableBill(bill, { name: restaurantName, legalName: restaurantLegalName, logoUrl: restaurantLogoUrl, address: restaurantAddress, phone: restaurantPhone, gstin: restaurantGstin, fssaiLicenseNumber: restaurantFssaiLicenseNumber });
       await callOwnerPosApi(restaurantId, '/pos/bills/printed', { billId: bill.id });
       setBillToPrint(null); setDiscountType('none'); setDiscountValue('0'); setDiscountReason('');
     }, 'Final bill sent to the print dialog. Table released and available for the next customer.');

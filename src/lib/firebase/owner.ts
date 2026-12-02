@@ -307,6 +307,7 @@ export async function savePackagedProduct(restaurantId: string, product: Omit<Pa
   if (!/^[A-Za-z0-9_-]{3,64}$/.test(product.barcode.trim())) throw new Error('Barcode must be 3–64 letters or numbers.');
   if (!product.name.trim() || !Number.isInteger(product.purchaseRateMinor) || !Number.isInteger(product.sellingPriceMinor) || !Number.isInteger(product.stockQty) || !Number.isInteger(product.minStock) || product.purchaseRateMinor < 0 || product.sellingPriceMinor < 0 || product.stockQty < 0 || product.minStock < 0) throw new Error('Enter valid product details and quantities.');
   const db = dbForOwner(); const ref = doc(db, 'restaurants/' + restaurantId + '/packagedProducts/' + product.id); const old = await getDoc(ref);
+  if (!old.exists() && product.stockQty !== 0) throw new Error('New packaged products must start with zero stock. Receive opening stock in Expiry & Batches with its expiry date so FIFO remains accurate.');
   await setDoc(ref, { ...product, barcode: product.barcode.trim(), name: product.name.trim(), brand: product.brand.trim(), restaurantId, ...(old.exists() ? {} : { createdAt: serverTimestamp() }), updatedAt: serverTimestamp() }, { merge: true });
 }
 

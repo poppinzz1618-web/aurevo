@@ -1966,7 +1966,7 @@ export default {
           }
           for (const stockUpdate of beverageStockUpdates) {
             tx.update(`restaurants/${restaurantId}/beverages/${stockUpdate.id}`, stockUpdate.data, stockUpdate.updateTime);
-            tx.update(`restaurants/${restaurantId}/beverageMenu/${stockUpdate.id}`, { isAvailable:stockUpdate.data.isAvailable, updatedAt:SERVER_TS_MARKER }, stockUpdate.publicUpdateTime);
+            tx.update(`restaurants/${restaurantId}/beverageMenu/${stockUpdate.id}`, { stockAvailable:stockUpdate.data.stockAvailable, isAvailable:stockUpdate.data.isAvailable, updatedAt:SERVER_TS_MARKER }, stockUpdate.publicUpdateTime);
           }
           tx.update(`restaurants/${restaurantId}/orders/${orderId}`, nextOrder, orderSnap.updateTime);
           tx.update(`restaurants/${restaurantId}/tableSessions/${sessionId}`, nextSession, sessionSnap.updateTime);

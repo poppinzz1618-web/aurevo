@@ -79,9 +79,25 @@ export function ReportsAnalyticsPanel({ orders, categories, menuItems, currency 
         const cancelledAmount=wholeOrderCancelled?gross:Math.min(gross,cancellationData.amount||cancelledQty*line.unitPriceMinor);
         const netAmount=Math.max(0,gross-cancelledAmount);
         const allocations = Array.isArray(line.costAllocations) ? line.costAllocations : [];
-        const hasCost = typeof line.costTotalMinor === 'number' || (typeof line.unitCostMinor === 'number' && Number.isInteger(line.unitCostMinor) && line.unitCostMinor >= 0);
+        const packagedAllocations = Array.isArray(line.packagedCostAllocations) ? line.packagedCostAllocations : [];
+        const hasCost = packagedAllocations.length > 0 || typeof line.costTotalMinor === 'number' || (typeof line.unitCostMinor === 'number' && Number.isInteger(line.unitCostMinor) && line.unitCostMinor >= 0);
         let lineCost = hasCost ? (typeof line.costTotalMinor === 'number' ? line.costTotalMinor : Number(line.unitCostMinor) * line.quantity) : 0;
-        if (allocations.length && hasCost) { let unitsLeft = netQty; lineCost = 0; for (const allocation of allocations) { const used = Math.min(unitsLeft, Number(allocation.quantity) || 0); lineCost += used * (Number(allocation.unitCostMinor) || 0); unitsLeft -= used; if (unitsLeft <= 0) break; } } else if (hasCost && line.quantity > 0) lineCost = Math.round(lineCost * netQty / line.quantity);
+        if (packagedAllocations.length && line.quantity > 0) {
+          const originalPackagedCost = packagedAllocations.reduce((sum, allocation) =>
+            sum + (Number(allocation.quantity) || 0) * (Number(allocation.unitCostMinor) || 0), 0);
+          lineCost = Math.round(originalPackagedCost * netQty / line.quantity);
+        } else if (allocations.length && hasCost) {
+          let unitsLeft = netQty;
+          lineCost = 0;
+          for (const allocation of allocations) {
+            const used = Math.min(unitsLeft, Number(allocation.quantity) || 0);
+            lineCost += used * (Number(allocation.unitCostMinor) || 0);
+            unitsLeft -= used;
+            if (unitsLeft <= 0) break;
+          }
+        } else if (hasCost && line.quantity > 0) {
+          lineCost = Math.round(lineCost * netQty / line.quantity);
+        }
         const row=rows.get(line.menuItemId)??{
           id:line.menuItemId,name:line.name,categoryId:resolvedCategoryId,ordered:0,cancelled:0,net:0,
           grossMinor:0,cancelledMinor:0,netMinor:0,purchaseCostMinor:0,grossProfitMinor:0,costKnownUnits:0,costUnknownUnits:0,orderIds:new Set<string>(),

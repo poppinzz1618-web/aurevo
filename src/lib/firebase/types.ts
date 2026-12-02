@@ -164,6 +164,8 @@ export interface OrderLineItem {
   unitCostMinor?: number | null;
   costTotalMinor?: number;
   costAllocations?: Array<{ batchId: string; quantity: number; unitCostMinor: number }>;
+  /** FIFO cost snapshot for underlying packaged-product units consumed by this menu line. */
+  packagedCostAllocations?: Array<{ batchId: string; quantity: number; unitCostMinor: number }>;
   quantity: number;
   notes?: string;
 }

@@ -83,9 +83,17 @@ export function ReportsAnalyticsPanel({ orders, categories, menuItems, currency 
         const hasCost = packagedAllocations.length > 0 || typeof line.costTotalMinor === 'number' || (typeof line.unitCostMinor === 'number' && Number.isInteger(line.unitCostMinor) && line.unitCostMinor >= 0);
         let lineCost = hasCost ? (typeof line.costTotalMinor === 'number' ? line.costTotalMinor : Number(line.unitCostMinor) * line.quantity) : 0;
         if (packagedAllocations.length && line.quantity > 0) {
-          const originalPackagedCost = packagedAllocations.reduce((sum, allocation) =>
-            sum + (Number(allocation.quantity) || 0) * (Number(allocation.unitCostMinor) || 0), 0);
-          lineCost = Math.round(originalPackagedCost * netQty / line.quantity);
+          // Packaged allocations are stored in FIFO order. When a line is
+          // reduced or partially cancelled, retain the cost of the first
+          // netQty units rather than averaging all original batches.
+          let unitsLeft = netQty;
+          lineCost = 0;
+          for (const allocation of packagedAllocations) {
+            const used = Math.min(unitsLeft, Number(allocation.quantity) || 0);
+            lineCost += used * (Number(allocation.unitCostMinor) || 0);
+            unitsLeft -= used;
+            if (unitsLeft <= 0) break;
+          }
         } else if (allocations.length && hasCost) {
           let unitsLeft = netQty;
           lineCost = 0;

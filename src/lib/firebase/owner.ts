@@ -1,5 +1,5 @@
 import { getToken } from 'firebase/app-check';
-import { deleteObject, getDownloadURL, ref, uploadBytes } from 'firebase/storage';
+import { getDownloadURL, ref, uploadBytes } from 'firebase/storage';
 import { ensureAppCheckInitialized } from './app';
 import {
   collection, deleteDoc, doc, getDoc, getDocs, limit, orderBy, query,

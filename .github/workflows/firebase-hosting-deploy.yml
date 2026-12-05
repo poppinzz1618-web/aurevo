@@ -94,4 +94,4 @@ jobs:
         run: npm install --global firebase-tools@15
 
       - name: Deploy Firebase Hosting, Firestore Rules and Indexes only (Spark-safe)
-        run: firebase deploy --only hosting,firestore --project aurevo-50fac --non-interactive
+        run: firebase deploy --only hosting,firestore,storage --project aurevo-50fac --non-interactive

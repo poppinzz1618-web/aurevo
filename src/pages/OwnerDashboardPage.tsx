@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState, type FormEvent } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { signOutSession, subscribeToAuthSession, type AuthSession } from '../lib/firebase';
-import { loadOwnerWorkspace, saveOwnerProfile, saveOwnerCategory, deleteOwnerCategory, saveOwnerMenuItem, deleteOwnerMenuItem, saveOwnerTable, updateOwnerOrderStatus, modifyOwnerOrderItems, createOwnerSupportTicket, saveRestaurantFeatureModules, type OwnerWorkspace } from '../lib/firebase/owner';
+import { loadOwnerWorkspace, saveOwnerProfile, saveOwnerCategory, deleteOwnerCategory, saveOwnerMenuItem, deleteOwnerMenuItem, saveOwnerTable, updateOwnerOrderStatus, modifyOwnerOrderItems, createOwnerSupportTicket, saveRestaurantFeatureModules, uploadOwnerLogo, type OwnerWorkspace } from '../lib/firebase/owner';
 import type { Order } from '../lib/firebase/types';
 import { MenuCataloguePanel } from '../components/owner/MenuCataloguePanel';
 import { BeveragesInventoryPanel } from '../components/owner/BeveragesInventoryPanel';
@@ -28,6 +28,7 @@ export function OwnerDashboardPage() {
   const [tab,setTab] = useState<Tab>('overview');
   const [loading,setLoading] = useState(true);
   const [busy,setBusy] = useState(false);
+  const [logoUploading,setLogoUploading] = useState(false);
   const [message,setMessage] = useState('');
   const [category,setCategory] = useState({name:'',description:'',sortOrder:'0',isVisible:true});
   const [item,setItem] = useState({categoryId:'',name:'',description:'',price:'0',purchaseCost:'',imageUrl:'',isAvailable:true,isPublished:true,dietaryTags:''});
@@ -65,6 +66,18 @@ export function OwnerDashboardPage() {
     finally { setBusy(false); }
   }
 
+  async function uploadLogo(file:File) {
+    if (!session?.restaurantId) return;
+    setLogoUploading(true); setMessage('');
+    try {
+      const logoUrl = await uploadOwnerLogo(session.restaurantId, file);
+      await saveOwnerProfile(session.restaurantId, { logoUrl });
+      setProfile(current => ({ ...current, logoUrl }));
+      await refresh(session.restaurantId);
+      setMessage('Restaurant logo uploaded and saved. It will appear on the restaurant bill.');
+    } catch(error) { setMessage(error instanceof Error ? error.message : 'Logo upload failed.'); }
+    finally { setLogoUploading(false); }
+  }
   async function saveProfile(e:FormEvent) { e.preventDefault(); if(profile.gstin.trim() && !/^[0-9A-Z]{15}$/.test(profile.gstin.trim().toUpperCase())) { setMessage('Enter a valid 15-character GSTIN or leave it blank.'); return; } if(profile.fssaiLicenseNumber.trim() && !/^[0-9]{14}$/.test(profile.fssaiLicenseNumber.trim())) { setMessage('FSSAI licence number must contain exactly 14 digits.'); return; } await act(()=>saveOwnerProfile(session!.restaurantId!,{...profile,gstin:profile.gstin.trim().toUpperCase(),legalName:profile.legalName.trim(),fssaiLicenseNumber:profile.fssaiLicenseNumber.trim(),logoUrl:profile.logoUrl||null,coverImageUrl:profile.coverImageUrl||null}), 'Restaurant profile and tax details saved.'); }
   async function addCategory(e:FormEvent) { e.preventDefault(); await act(()=>saveOwnerCategory(session!.restaurantId!,{...category,sortOrder:Number(category.sortOrder)}),'Category saved.'); setCategory({name:'',description:'',sortOrder:'0',isVisible:true}); }
   async function addItem(e:FormEvent) { e.preventDefault(); const selected=data?.categories.find(c=>c.id===item.categoryId); if(!selected) {setMessage('Create and select a category first.');return;} await act(()=>saveOwnerMenuItem(session!.restaurantId!,{...item,price:Number(item.price),purchaseCost:item.purchaseCost.trim()===''?null:Number(item.purchaseCost),currency:data!.restaurant.currency,categoryVisible:selected.isVisible,dietaryTags:item.dietaryTags.split(',').map(x=>x.trim()).filter(Boolean),sortOrder:data!.items.length}), 'Menu item saved.'); setItem({categoryId:'',name:'',description:'',price:'0',purchaseCost:'',imageUrl:'',isAvailable:true,isPublished:true,dietaryTags:''}); }
@@ -96,7 +109,7 @@ export function OwnerDashboardPage() {
         {[['Menu items',data.items.length],['Beverages',data.beverages.length],['Categories',data.categories.length],['Tables',data.tables.length],['Open orders',data.orders.filter(o=>!['served','cancelled'].includes(o.status)).length]].map(([label,value])=><div className={panel} key={String(label)}><p className="text-sm text-[#617488]">{label}</p><p className="mt-2 text-3xl font-bold text-[#071D35]">{value}</p></div>)}
         <div className={panel+' sm:col-span-2 lg:col-span-4'}><h2 className="font-semibold">Tenant status</h2><p className="mt-2 text-sm text-[#617488]">Account: {data.restaurant.status} · Menu: {data.restaurant.menuPublished?'Published':'Not published'} · Public URL: /menu/{data.restaurant.slug}</p><p className="mt-1 text-xs text-[#617488]">Your data is scoped to this restaurant tenant.</p></div>
       </section>}
-      {tab==='profile'&&<form onSubmit={saveProfile} className={panel+' grid gap-3 sm:grid-cols-2'}><h2 className="sm:col-span-2 font-semibold">Restaurant profile, legal details & branding</h2><p className="sm:col-span-2 text-xs text-[#617488]">GSTIN and FSSAI details are optional. Add them when applicable; older restaurant profiles remain compatible.</p>{(['name','description','address','phone','openingHours','legalName','gstin','fssaiLicenseNumber','currency','timezone','logoUrl','coverImageUrl'] as const).map(k=><label key={k} className="text-xs font-medium text-[#3D5268]">{k}<input className={field+' mt-1'} value={profile[k]} onChange={e=>setProfile(p=>({...p,[k]:e.target.value}))}/></label>)}<button className={btn+' sm:col-span-2'} disabled={busy}>Save profile</button></form>}
+      {tab==='profile'&&<form onSubmit={saveProfile} className={panel+' grid gap-3 sm:grid-cols-2'}><h2 className="sm:col-span-2 font-semibold">Restaurant profile, legal details & branding</h2><p className="sm:col-span-2 text-xs text-[#617488]">GSTIN and FSSAI details are optional. Add them when applicable; older restaurant profiles remain compatible.</p><div className="sm:col-span-2 rounded-lg border border-[#D7E0E8] p-3"><label className="block text-xs font-semibold text-[#3D5268]">Restaurant logo (PNG, JPG or WebP · max 3 MB)<input className="mt-2 block w-full text-sm" type="file" accept="image/png,image/jpeg,image/webp" disabled={logoUploading||busy} onChange={e=>{const file=e.currentTarget.files?.[0];if(file) void uploadLogo(file);e.currentTarget.value='';}}/></label>{logoUploading&&<p className="mt-2 text-xs text-[#007E6B]">Uploading logo…</p>}{profile.logoUrl&&<img src={profile.logoUrl} alt="Restaurant logo preview" className="mt-3 max-h-20 max-w-40 object-contain"/>}</div>{(['name','description','address','phone','openingHours','legalName','gstin','fssaiLicenseNumber','currency','timezone','coverImageUrl'] as const).map(k=><label key={k} className="text-xs font-medium text-[#3D5268]">{k}<input className={field+' mt-1'} value={profile[k]} onChange={e=>setProfile(p=>({...p,[k]:e.target.value}))}/></label>)}<button className={btn+' sm:col-span-2'} disabled={busy}>Save profile</button></form>}
       {tab==='menu'&&<MenuCataloguePanel data={data} restaurantId={session!.restaurantId!} onRefresh={()=>refresh(session!.restaurantId!)} />}
       {tab==='beverages'&&<BeveragesInventoryPanel data={data} restaurantId={session!.restaurantId!} onRefresh={()=>refresh(session!.restaurantId!)} />}
       {tab==='tables'&&<div className="space-y-4">

@@ -1,4 +1,5 @@
 import { getToken } from 'firebase/app-check';
+import { deleteObject, getDownloadURL, ref, uploadBytes } from 'firebase/storage';
 import { ensureAppCheckInitialized } from './app';
 import {
   collection, deleteDoc, doc, getDoc, getDocs, limit, orderBy, query,
@@ -376,4 +377,18 @@ export async function loadPosAuditLogs(restaurantId: string): Promise<PosAuditLo
     limit(100)
   ));
   return snap.docs.map(item => item.data() as PosAuditLogRecord);
+}
+
+
+/** Uploads a restaurant-owned logo to its tenant-isolated public branding path. */
+export async function uploadOwnerLogo(restaurantId: string, file: File): Promise<string> {
+  if (!/^[-a-zA-Z0-9_]{1,128}$/.test(restaurantId)) throw new Error('Invalid restaurant workspace.');
+  if (!['image/png', 'image/jpeg', 'image/webp'].includes(file.type)) throw new Error('Logo must be PNG, JPG or WebP.');
+  if (file.size < 1 || file.size > 3 * 1024 * 1024) throw new Error('Logo must be smaller than 3 MB.');
+  const services = getFirebaseServices();
+  if (!services?.auth.currentUser || !services.storage) throw new Error('Firebase Storage is not configured for this project.');
+  const extension = file.type === 'image/png' ? 'png' : file.type === 'image/webp' ? 'webp' : 'jpg';
+  const objectRef = ref(services.storage, `restaurants/${restaurantId}/branding/logo.${extension}`);
+  await uploadBytes(objectRef, file, { contentType: file.type, cacheControl: 'public,max-age=3600' });
+  return await getDownloadURL(objectRef);
 }

@@ -66,6 +66,17 @@ service cloud.firestore {
       );
     }
 
+    // Tenant logos may be stored as small WebP data URLs so Spark projects do not
+    // depend on Cloud Storage. Strict size and MIME-prefix checks bound document size.
+    function isValidOptionalLogo(val) {
+      return isValidOptionalUrl(val) || (
+        val is string
+        && val.size() >= 32
+        && val.size() <= 110000
+        && val.matches('^data:image/webp;base64,[A-Za-z0-9+/]+=*$')
+      );
+    }
+
     function isValidCurrency(val) {
       return val is string && val.matches('^[A-Z]{3}$');
     }
@@ -166,7 +177,7 @@ service cloud.firestore {
         && data.menuPublished is bool
         && isValidCurrency(data.currency)
         && isValidString(data.timezone, 1, 64)
-        && isValidOptionalUrl(data.logoUrl)
+        && isValidOptionalLogo(data.logoUrl)
         && isValidOptionalUrl(data.coverImageUrl)
         && isValidString(data.address, 0, 300)
         && isValidString(data.phone, 0, 32)

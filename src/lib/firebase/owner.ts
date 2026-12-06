@@ -377,3 +377,36 @@ export async function loadPosAuditLogs(restaurantId: string): Promise<PosAuditLo
   ));
   return snap.docs.map(item => item.data() as PosAuditLogRecord);
 }
+
+
+/** Uploads a restaurant-owned logo to its tenant-isolated public branding path. */
+export async function uploadOwnerLogo(restaurantId: string, file: File): Promise<string> {
+  if (!/^[-a-zA-Z0-9_]{1,128}$/.test(restaurantId)) throw new Error('Invalid restaurant workspace.');
+  if (!['image/png', 'image/jpeg', 'image/webp'].includes(file.type)) throw new Error('Logo must be PNG, JPG or WebP.');
+  if (file.size < 1 || file.size > 3 * 1024 * 1024) throw new Error('Choose an image smaller than 3 MB.');
+  if (!getFirebaseServices()?.auth.currentUser) throw new Error('Sign in as a restaurant owner first.');
+  const bitmap = await createImageBitmap(file);
+  try {
+    const canvas = document.createElement('canvas');
+    const scale = Math.min(1, 512 / Math.max(bitmap.width, bitmap.height));
+    let width = Math.max(1, Math.round(bitmap.width * scale));
+    let height = Math.max(1, Math.round(bitmap.height * scale));
+    for (let attempt = 0; attempt < 12; attempt += 1) {
+      canvas.width = width;
+      canvas.height = height;
+      const context = canvas.getContext('2d');
+      if (!context) throw new Error('Your browser cannot process this logo image.');
+      context.clearRect(0, 0, width, height);
+      context.drawImage(bitmap, 0, 0, width, height);
+      for (const quality of [0.86, 0.76, 0.66, 0.56, 0.46]) {
+        const dataUrl = canvas.toDataURL('image/webp', quality);
+        if (dataUrl.startsWith('data:image/webp;base64,') && dataUrl.length <= 110000) return dataUrl;
+      }
+      width = Math.max(96, Math.round(width * 0.8));
+      height = Math.max(96, Math.round(height * 0.8));
+    }
+    throw new Error('Logo could not be compressed below 80 KB. Please choose a simpler image.');
+  } finally {
+    bitmap.close();
+  }
+}

@@ -73,7 +73,11 @@ service cloud.firestore {
         val is string
         && val.size() >= 32
         && val.size() <= 110000
-        && val.matches('^data:image/webp;base64,[A-Za-z0-9+/]+=*
+        && val.matches('^data:image/webp;base64,[A-Za-z0-9+/]+=*$')
+      );
+    }
+
+    function isValidCurrency(val) {
       return val is string && val.matches('^[A-Z]{3}$');
     }
 
